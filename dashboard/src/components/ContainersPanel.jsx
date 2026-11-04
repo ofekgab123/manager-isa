@@ -716,7 +716,7 @@ function ContainerPackagesModal({ container, packages, containers = [], authCoun
 }
 
 function ExportOptionsModal({ onExport, onClose }) {
-  const [exportType, setExportType] = useState('courier');
+  const [exportType, setExportType] = useState('klh');
 
   const handleConfirm = () => {
     onExport(exportType);
@@ -747,14 +747,14 @@ function ExportOptionsModal({ onExport, onClose }) {
             <div className="flex gap-3">
               <button
                 type="button"
-                onClick={() => setExportType('courier')}
+                onClick={() => setExportType('klh')}
                 className={`flex-1 py-3 px-4 rounded-xl border-2 text-sm font-medium transition-colors ${
-                  exportType === 'courier'
+                  exportType === 'klh'
                     ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
                     : 'border-slate-200 text-slate-600 hover:border-slate-300'
                 }`}
               >
-                Export to Courier
+                Export for KLH
               </button>
               <button
                 type="button"
@@ -2155,6 +2155,20 @@ export default function ContainersPanel({ authCountry = null }) {
     );
   };
 
+  const fullMissionAddress = (addr) => {
+    if (!addr) return '';
+    const streetLine = [addr.street, addr.houseNumber].map((p) => String(p || '').trim()).filter(Boolean).join(' ');
+    const city = String(addr.city || '').trim();
+    const base = [streetLine, city].filter(Boolean).join(', ')
+      || String(addr.displayAddress || '').trim();
+    const extras = [];
+    const apt = String(addr.apartment || '').trim();
+    const floor = String(addr.floor || '').trim();
+    if (apt) extras.push(`Apt ${apt}`);
+    if (floor) extras.push(`Floor ${floor}`);
+    return [base, ...extras].filter(Boolean).join(', ');
+  };
+
   const getContainerExportRowsCustoms = (container) => {
     const containerPackages = missions.filter((m) => m.type === 'pickup' && m.containerId === container.id);
     const rows = [];
@@ -2171,15 +2185,14 @@ export default function ContainersPanel({ authCountry = null }) {
           const arr = Array.isArray(boxContents[i]) ? boxContents[i] : [];
           const descStr = arr
             .filter((it) => it?.description)
-            .map((it) => it.description)
+            .map((it) => `${it.description} ×${it.qty ?? 1}`)
             .join(', ');
           const weight = boxWeights[i] != null && String(boxWeights[i]).trim() !== '' ? parseFloat(boxWeights[i]) : '';
           const trackingId = String(boxTrackingIds[i] ?? '').trim();
           rows.push({
             trackingId,
-            description: descStr || '—',
-            weight: typeof weight === 'number' ? weight : '',
-            notes: String(m.notes || '').trim(),
+            description: descStr,
+            weight: typeof weight === 'number' && !Number.isNaN(weight) ? weight : '',
           });
         }
       });
@@ -2187,34 +2200,28 @@ export default function ContainersPanel({ authCountry = null }) {
     return rows;
   };
 
-  const getContainerExportRowsCourier = (container) => {
+  const getContainerExportRowsKlh = (container) => {
     const containerPackages = missions.filter((m) => m.type === 'pickup' && m.containerId === container.id);
     const rows = [];
     containerPackages.forEach((m) => {
       const deliveries = m.deliveries ?? [];
       const hasDeliveries = deliveries.length > 0;
-      const items = hasDeliveries ? deliveries : [{ boxContents: [], boxWeights: m.pickupBoxWeights ?? [], boxTrackingIds: [], receiverName: m.receiverName, receiverPhone: m.receiverPhone, address: m.receiverAddress }];
-      const senderName = m.fullName || '';
-      const senderPhone = m.customerPhone || '';
+      const items = hasDeliveries
+        ? deliveries
+        : [{ boxTrackingIds: [], boxWeights: m.pickupBoxWeights ?? [], receiverPhone: m.receiverPhone, address: m.receiverAddress }];
+      const notes = String(m.notes || '').trim();
       items.forEach((d) => {
-        const boxWeights = d.boxWeights ?? [];
         const boxTrackingIds = d.boxTrackingIds ?? [];
-        const boxCount = Math.max(boxWeights.length, boxTrackingIds.length, 1);
-        const receiverName = d.receiverName || m.receiverName || '';
+        const boxWeights = d.boxWeights ?? [];
+        const boxCount = Math.max(boxTrackingIds.length, boxWeights.length, 1);
         const receiverPhone = d.receiverPhone || m.receiverPhone || '';
-        const receiverAddress = d.address?.displayAddress || m.receiverAddress?.displayAddress || '';
+        const address = fullMissionAddress(d.address) || fullMissionAddress(m.receiverAddress);
         for (let i = 0; i < boxCount; i++) {
-          const weight = boxWeights[i] != null && String(boxWeights[i]).trim() !== '' ? parseFloat(boxWeights[i]) : '';
-          const trackingId = String(boxTrackingIds[i] ?? '').trim();
           rows.push({
-            trackingId,
-            receiverName,
+            trackingId: String(boxTrackingIds[i] ?? '').trim(),
             receiverPhone,
-            receiverAddress,
-            senderName,
-            senderPhone,
-            weight: typeof weight === 'number' ? weight : '',
-            notes: String(m.notes || '').trim(),
+            notes,
+            address,
           });
         }
       });
@@ -2223,26 +2230,26 @@ export default function ContainersPanel({ authCountry = null }) {
   };
 
   const exportContainer = (container, exportType) => {
-    const isCourier = exportType === 'courier';
-    const rows = isCourier ? getContainerExportRowsCourier(container) : getContainerExportRowsCustoms(container);
+    const isKlh = exportType === 'klh';
+    const rows = isKlh ? getContainerExportRowsKlh(container) : getContainerExportRowsCustoms(container);
     const containerName = container.name || container.id;
-    const suffix = isCourier ? 'courier' : 'customs';
+    const suffix = isKlh ? 'klh' : 'customs';
 
     const exportDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const headers = isCourier
-      ? ['Tracking ID', 'Recipient Name', 'Recipient Phone', 'Recipient Address', 'Sender Name', 'Sender Phone', 'Weight (kg)', 'Notes']
-      : ['Tracking ID', 'Description', 'Weight (kg)', 'Notes'];
+    const headers = isKlh
+      ? ['Tracking ID', 'Recipient Phone', 'Notes', 'Full Address']
+      : ['Tracking ID', 'Description', 'Weight (kg)'];
     const sheetRows = [[`Date: ${exportDate}`], headers];
     rows.forEach((r) => {
-      sheetRows.push(isCourier
-        ? [r.trackingId, r.receiverName, r.receiverPhone, r.receiverAddress, r.senderName, r.senderPhone, r.weight, r.notes]
-        : [r.trackingId, r.description, r.weight, r.notes]);
+      sheetRows.push(isKlh
+        ? [r.trackingId, r.receiverPhone, r.notes, r.address]
+        : [r.trackingId, r.description, r.weight]);
     });
     downloadExcel(
       `container-${containerName}-${suffix}.xlsx`,
-      isCourier ? 'Courier' : 'Customs',
+      isKlh ? 'KLH' : 'Customs',
       sheetRows,
-      isCourier ? [18, 22, 18, 36, 22, 18, 14, 48] : [18, 36, 14, 48],
+      isKlh ? [18, 18, 48, 48] : [18, 48, 14],
     );
     setExportModalContainer(null);
   };
