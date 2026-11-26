@@ -19,7 +19,7 @@ import {
   refreshMissionLionWheelTaskStatus,
 } from './lionwheel.js';
 import { notifyEmptyBoxMissionWebhook } from './missionWebhook.js';
-import { registerWhatsAppWebhook, registerLeadsRoutes } from './leadsApi.js';
+import { registerWhatsAppWebhook, registerManyChatWebhook, registerLeadsRoutes } from './leadsApi.js';
 import { clientIpFromRequest, isCapiCronRequest, redactPurchaseBody, websiteAttributionFromBody } from './capi.js';
 import {
   insertCapiOutbox,
@@ -1250,6 +1250,7 @@ app.post('/api/webhooks/make-inspect', async (req, res) => {
 });
 
 registerWhatsAppWebhook(app);
+registerManyChatWebhook(app);
 
 // ─── POST /api/integrations/lionwheel/create — external LW task creation (integration API key) ──
 

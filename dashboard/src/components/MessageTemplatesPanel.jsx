@@ -65,6 +65,7 @@ function TemplateFormModal({ template, onSave, onClose }) {
       : Array.isArray(template?.variableDefaults)
         ? template.variableDefaults
         : [],
+    manychatFlowNs: template?.manychatFlowNs || '',
     isActive: template?.isActive !== false,
     submitToMeta: !isEdit || ['LOCAL', 'REJECTED'].includes(String(template?.metaStatus || 'LOCAL').toUpperCase()),
   });
@@ -98,6 +99,7 @@ function TemplateFormModal({ template, onSave, onClose }) {
         footerText: form.footerText.trim(),
         exampleValues: placeholders.map((_, i) => String(form.exampleValues[i] || '').trim()),
         variables: placeholders.map((p, i) => (/^\d+$/.test(p) ? (i === 0 ? 'fullName' : `var${i + 1}`) : p)),
+        manychatFlowNs: form.manychatFlowNs.trim(),
         isActive: form.isActive,
         submitToMeta: form.submitToMeta,
         metaId: template?.metaId || null,
@@ -166,6 +168,18 @@ function TemplateFormModal({ template, onSave, onClose }) {
               {lockedOnMeta
                 ? 'Meta name and language cannot change after submit.'
                 : 'Lowercase letters, numbers, and underscores. Submitted to WhatsApp for approval.'}
+            </p>
+          </div>
+          <div>
+            <label className="label">ManyChat flow ns</label>
+            <input
+              className="input-field font-mono text-sm"
+              value={form.manychatFlowNs}
+              onChange={(e) => setForm((p) => ({ ...p, manychatFlowNs: e.target.value }))}
+              placeholder="content20240101120000_123456"
+            />
+            <p className="text-xs text-slate-500 mt-1">
+              Copy it from the ManyChat flow URL, the part after /flow/. Each {'{{name}}'} in the body must match a ManyChat custom field.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -252,7 +266,7 @@ function TemplateFormModal({ template, onSave, onClose }) {
               checked={form.isActive}
               onChange={(e) => setForm((p) => ({ ...p, isActive: e.target.checked }))}
             />
-            Active in send list (after Meta approval)
+            Active in send list
           </label>
           <label className="flex items-start gap-2 text-sm text-slate-700 cursor-pointer">
             <input
@@ -292,6 +306,7 @@ function TemplateFormModal({ template, onSave, onClose }) {
 
 export default function MessageTemplatesPanel() {
   const [templates, setTemplates] = useState([]);
+  const [messagingProvider, setMessagingProvider] = useState('whatsapp');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
@@ -304,7 +319,12 @@ export default function MessageTemplatesPanel() {
       const res = await fetch(`${API_BASE}/message-templates?active=0`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load templates');
-      setTemplates(data);
+      if (Array.isArray(data)) {
+        setTemplates(data);
+      } else {
+        setTemplates(data.templates || []);
+        if (data.messagingProvider) setMessagingProvider(data.messagingProvider);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -324,7 +344,9 @@ export default function MessageTemplatesPanel() {
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <p className="text-sm text-slate-500">
-          Create a template here and submit it to Meta. You can send it only after it is approved. Refresh to pick up the latest Meta status.
+          {messagingProvider === 'manychat'
+            ? 'Sends use the ManyChat flow ns. Each {{variable}} in the body must be a custom field with the same name. For replies, add a ManyChat External Request: POST /api/webhooks/manychat with header X-Manychat-Secret.'
+            : 'Templates still send through WhatsApp until MANYCHAT_API_KEY is set. Paste a flow ns now and it will be used once that key is set.'}
         </p>
         <div className="flex items-center gap-2">
           <button
@@ -364,6 +386,7 @@ export default function MessageTemplatesPanel() {
             <thead>
               <tr className="bg-slate-50 text-slate-600 text-left">
                 <th className="px-4 py-3 font-semibold">Name</th>
+                <th className="px-4 py-3 font-semibold">ManyChat flow</th>
                 <th className="px-4 py-3 font-semibold">Meta name</th>
                 <th className="px-4 py-3 font-semibold">Lang</th>
                 <th className="px-4 py-3 font-semibold">Status</th>
@@ -375,6 +398,9 @@ export default function MessageTemplatesPanel() {
               {templates.map((t) => (
                 <tr key={t.id} className="border-t border-slate-100 hover:bg-slate-50/50">
                   <td className="px-4 py-3 font-medium text-slate-800">{t.name}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-600 max-w-[180px] truncate" title={t.manychatFlowNs || ''}>
+                    {t.manychatFlowNs || '—'}
+                  </td>
                   <td className="px-4 py-3 font-mono text-xs text-slate-600">{t.waTemplateName}</td>
                   <td className="px-4 py-3">{t.language || 'en'}</td>
                   <td className="px-4 py-3">

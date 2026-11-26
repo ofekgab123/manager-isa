@@ -42,6 +42,14 @@ import {
   toMetaBodyText,
   extractBodyPlaceholders,
 } from './whatsapp.js';
+import {
+  deliverManyChatFlow,
+  deliverManyChatText,
+  manychatConfigured,
+  manyChatWebhookAuthorized,
+  normalizeManyChatFlowNs,
+  parseManyChatInbound,
+} from './manychat.js';
 
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'not_interested', 'converted'];
 
@@ -192,7 +200,13 @@ function normalizeTemplatePayload(body, prev = {}) {
     variableDefaults: exampleValues,
     exampleValues,
     isActive: body.isActive != null ? !!body.isActive : prev.isActive !== false,
+    manychatFlowNs: readFlowNs(body, prev),
   };
+}
+
+function readFlowNs(body, prev) {
+  if (body.manychatFlowNs == null) return String(prev.manychatFlowNs || '').trim();
+  return normalizeManyChatFlowNs(body.manychatFlowNs);
 }
 
 /** Align a stored/UI template with the approved Meta name, language, and variable count. */
@@ -225,7 +239,69 @@ function resolveTemplateForSend(template, metaApproved) {
   };
 }
 
+async function sendTemplateViaManyChat(lead, template, sentBy) {
+  const flowNs = normalizeManyChatFlowNs(template.manychatFlowNs);
+  if (!flowNs) {
+    throw new Error(
+      `Template "${template.name || template.waTemplateName}" has no ManyChat flow. Add the flow ns in Leads → Templates.`,
+    );
+  }
+
+  const variables = templateVariablesForLead(template, lead);
+  const bodyPreview = previewBody(template, lead);
+  const missingIdx = variables.findIndex((v) => !String(v ?? '').trim());
+  if (missingIdx >= 0) {
+    const varName = template.variables?.[missingIdx] || `#${missingIdx + 1}`;
+    throw new Error(
+      `Template parameter "${varName}" is empty. Fill the lead field or set a default in Leads → Templates.`,
+    );
+  }
+
+  const fields = {};
+  (template.variables || []).forEach((key, i) => {
+    if (key) fields[key] = variables[i];
+  });
+  const result = await deliverManyChatFlow(lead, { flowNs, fields });
+
+  const now = new Date().toISOString();
+  const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const message = {
+    id: msgId,
+    leadId: lead.id,
+    phone: lead.phone,
+    direction: 'outbound',
+    messageType: 'template',
+    templateId: template.id,
+    waTemplateName: template.waTemplateName || null,
+    manychatFlowNs: flowNs,
+    body: bodyPreview,
+    waMessageId: null,
+    status: 'sent',
+    sentBy,
+    sentAt: now,
+    deliveredAt: null,
+    readAt: null,
+    repliedAt: null,
+    inboundBody: null,
+    provider: 'manychat',
+  };
+  await insertMessageData(msgId, message);
+
+  const updatedLead = {
+    ...lead,
+    manychatSubscriberId: result.subscriberId,
+    status: lead.status === 'new' ? 'contacted' : lead.status,
+    lastContactedAt: now,
+    lastContactedBy: sentBy,
+    updatedAt: now,
+  };
+  await updateLeadData(lead.id, updatedLead);
+  return { message, lead: updatedLead };
+}
+
 async function sendTemplateToLead(lead, template, sentBy, metaApproved) {
+  if (manychatConfigured()) return sendTemplateViaManyChat(lead, template, sentBy);
+
   const resolved =
     template.waTemplateName && template.metaApproved != null && Array.isArray(template.variables)
       ? template
@@ -382,6 +458,7 @@ async function getMergedTemplates({ activeOnly = false } = {}) {
         headerText: tpl.headerText || '',
         footerText: tpl.footerText || '',
         exampleValues: tpl.exampleValues || tpl.variableDefaults || [],
+        manychatFlowNs: String(tpl.manychatFlowNs || '').trim(),
       });
       continue;
     }
@@ -393,6 +470,7 @@ async function getMergedTemplates({ activeOnly = false } = {}) {
       name: tpl.name || resolved.waTemplateName,
       isActive: tpl.isActive !== false,
       source: anyMeta || withStatus.metaStatus !== 'LOCAL' ? 'local+meta' : tpl.source || 'local',
+      manychatFlowNs: String(tpl.manychatFlowNs || withStatus.manychatFlowNs || '').trim(),
     });
   }
   for (const meta of metaList) {
@@ -688,6 +766,89 @@ export function registerWhatsAppWebhook(app) {
   });
 }
 
+export function registerManyChatWebhook(app) {
+  app.post('/api/webhooks/manychat', async (req, res) => {
+    try {
+      const body = req.body || {};
+      const secret = (process.env.MANYCHAT_WEBHOOK_SECRET || '').trim();
+      if (!secret) {
+        return res.status(503).json({ error: 'MANYCHAT_WEBHOOK_SECRET is not set' });
+      }
+      if (!manyChatWebhookAuthorized(req.headers, body, secret)) {
+        return res.status(401).json({ error: 'Invalid ManyChat secret' });
+      }
+
+      const inbound = parseManyChatInbound(body);
+      const phoneKey = israeliMobileKey(inbound.phone);
+      if (!phoneKey) return res.status(400).json({ error: 'phone is required' });
+
+      let lead = await findLeadByPhoneKey(phoneKey);
+      const attribution = whatsAppFirstTouch(lead || {}, { referral: inbound.referral }, {});
+      if (!lead) {
+        const created = {
+          ...buildLeadRecord({
+            phone: inbound.phone,
+            firstName: inbound.firstName,
+            lastName: inbound.lastName,
+            fullName: inbound.fullName,
+            source: 'manychat_inbound',
+          }),
+          ...attribution,
+          manychatSubscriberId: inbound.subscriberId,
+        };
+        await insertLeadData(created.id, created);
+        lead = created;
+      } else {
+        lead = {
+          ...lead,
+          ...attribution,
+          manychatSubscriberId: inbound.subscriberId || lead.manychatSubscriberId || null,
+          firstName: lead.firstName || inbound.firstName,
+          lastName: lead.lastName || inbound.lastName,
+          fullName: lead.fullName || inbound.fullName,
+        };
+      }
+
+      const now = new Date().toISOString();
+      const text = inbound.text || '[message]';
+      const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      await insertMessageData(msgId, {
+        id: msgId,
+        leadId: lead.id,
+        phone: lead.phone,
+        direction: 'inbound',
+        messageType: 'text',
+        templateId: null,
+        waTemplateName: null,
+        body: text,
+        waMessageId: inbound.externalId,
+        status: 'replied',
+        sentBy: null,
+        sentAt: now,
+        deliveredAt: now,
+        readAt: null,
+        repliedAt: now,
+        inboundBody: text,
+        provider: 'manychat',
+      });
+
+      const updatedLead = {
+        ...lead,
+        status: lead.status === 'new' ? 'contacted' : lead.status,
+        lastInboundAt: now,
+        lastInboundPreview: text.slice(0, 200),
+        conversationWindowOpenUntil: conversationWindowOpenUntilFromInbound(now),
+        updatedAt: now,
+      };
+      await updateLeadData(lead.id, updatedLead);
+      return res.json({ ok: true, leadId: lead.id });
+    } catch (err) {
+      console.error('ManyChat webhook error:', err);
+      return res.status(500).json({ error: err.message });
+    }
+  });
+}
+
 /** Register authenticated leads + templates routes — call AFTER app.use('/api', requireAuth). */
 export function registerLeadsRoutes(app, { requireAdmin }) {
   function canAccessLeads(user) {
@@ -892,6 +1053,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         messages,
         conversationWindowOpen: isConversationWindowOpen(lead),
         conversationWindowOpenUntil: lead.conversationWindowOpenUntil || null,
+        messagingProvider: manychatConfigured() ? 'manychat' : 'whatsapp',
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -956,7 +1118,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       if (!template) return res.status(404).json({ error: 'Template not found or inactive' });
 
       const sentBy = req.user?.id || req.user?.username || null;
-      const metaApproved = (await loadApprovedMetaTemplates()) || [];
+      const metaApproved = manychatConfigured() ? [] : ((await loadApprovedMetaTemplates()) || []);
       const result = await sendTemplateToLead(lead, template, sentBy, metaApproved);
       res.json(result);
     } catch (err) {
@@ -980,11 +1142,17 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const template = templates.find((t) => t.id === templateId);
       if (!template) return res.status(404).json({ error: 'Template not found or inactive' });
 
-      const metaApproved = (await loadApprovedMetaTemplates()) || [];
-      const resolved = resolveTemplateForSend(template, metaApproved);
-      if (metaApproved.length > 0 && !resolved.metaApproved) {
+      const useManyChat = manychatConfigured();
+      const metaApproved = useManyChat ? [] : ((await loadApprovedMetaTemplates()) || []);
+      const resolved = useManyChat ? template : resolveTemplateForSend(template, metaApproved);
+      if (!useManyChat && metaApproved.length > 0 && !resolved.metaApproved) {
         return res.status(400).json({
           error: `WhatsApp template "${template.waTemplateName || template.name}" is not approved on this account. Use the exact Meta name (lowercase_with_underscores), e.g. new_customer_no_answer.`,
+        });
+      }
+      if (useManyChat && !normalizeManyChatFlowNs(template.manychatFlowNs)) {
+        return res.status(400).json({
+          error: `Template "${template.name || template.waTemplateName}" has no ManyChat flow. Add the flow ns in Leads → Templates.`,
         });
       }
 
@@ -1044,12 +1212,20 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
 
       if (!isConversationWindowOpen(lead)) {
         return res.status(400).json({
-          error: 'Conversation window closed. Send an approved template to start or re-open the conversation.',
+          error: 'Conversation window closed. Send a template to start or re-open the conversation.',
           conversationWindowOpen: false,
         });
       }
 
-      const result = await sendTextMessage({ to: lead.phone, text: body });
+      let result;
+      let manychatSubscriberId = lead.manychatSubscriberId || null;
+      if (manychatConfigured()) {
+        const sent = await deliverManyChatText(lead, body);
+        manychatSubscriberId = sent.subscriberId;
+        result = { waMessageId: null };
+      } else {
+        result = await sendTextMessage({ to: lead.phone, text: body });
+      }
 
       const now = new Date().toISOString();
       const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1070,11 +1246,13 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         readAt: null,
         repliedAt: null,
         inboundBody: null,
+        provider: manychatConfigured() ? 'manychat' : 'whatsapp',
       };
       await insertMessageData(msgId, message);
 
       const updatedLead = {
         ...lead,
+        manychatSubscriberId,
         lastContactedAt: now,
         lastContactedBy: req.user?.id || req.user?.username || null,
         updatedAt: now,
@@ -1098,6 +1276,11 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         (l) => l.id === req.params.id && leadVisibleToUser(l, req.user),
       );
       if (!lead) return res.status(404).json({ error: 'Lead not found' });
+      if (manychatConfigured()) {
+        return res.status(400).json({
+          error: 'Voice messages are sent from ManyChat Live Chat.',
+        });
+      }
       if (!isConversationWindowOpen(lead)) {
         return res.status(400).json({
           error: 'Conversation window closed. Send an approved template to start or re-open the conversation.',
@@ -1181,6 +1364,11 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         (l) => l.id === req.params.id && leadVisibleToUser(l, req.user),
       );
       if (!lead) return res.status(404).json({ error: 'Lead not found' });
+      if (manychatConfigured()) {
+        return res.status(400).json({
+          error: 'Photos are sent from ManyChat Live Chat.',
+        });
+      }
       if (!isConversationWindowOpen(lead)) {
         return res.status(400).json({
           error: 'Conversation window closed. Send an approved template to start or re-open the conversation.',
@@ -1246,7 +1434,12 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
   app.get('/api/message-templates', requireLeadsAccess, async (req, res) => {
     try {
       const activeOnly = req.query.active !== '0';
-      res.json(await getMergedTemplates({ activeOnly }));
+      const messagingProvider = manychatConfigured() ? 'manychat' : 'whatsapp';
+      const templates = (await getMergedTemplates({ activeOnly })).map((template) => ({
+        ...template,
+        messagingProvider,
+      }));
+      res.json({ messagingProvider, templates });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }

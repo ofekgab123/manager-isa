@@ -178,7 +178,17 @@ function SelectLeadsScopeModal({ allCount, newCount, onSelectAll, onSelectNews, 
   );
 }
 
-function BulkSendWhatsAppModal({ leads, templates, onClose, onStart }) {
+function templateSendBlock(template, messagingProvider) {
+  if (messagingProvider === 'manychat') {
+    return String(template.manychatFlowNs || '').trim() ? '' : ' — missing ManyChat flow';
+  }
+  if (template.metaApproved !== false) return '';
+  if (template.metaStatus === 'PENDING') return ' — pending approval';
+  if (template.metaStatus === 'REJECTED') return ' — rejected by Meta';
+  return ' — not approved on WhatsApp';
+}
+
+function BulkSendWhatsAppModal({ leads, templates, messagingProvider = 'whatsapp', onClose, onStart }) {
   const [templateId, setTemplateId] = useState('');
   const [error, setError] = useState('');
 
@@ -243,7 +253,9 @@ function BulkSendWhatsAppModal({ leads, templates, onClose, onStart }) {
           </ul>
           {activeTemplates.length === 0 ? (
             <p className="text-amber-700 bg-amber-50 rounded-xl px-4 py-3 text-sm border border-amber-100">
-              No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.
+              {messagingProvider === 'manychat'
+                ? 'No templates yet. Add one in Leads → Templates and paste its ManyChat flow ns.'
+                : 'No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.'}
             </p>
           ) : (
             <>
@@ -255,18 +267,14 @@ function BulkSendWhatsAppModal({ leads, templates, onClose, onStart }) {
                   onChange={(e) => setTemplateId(e.target.value)}
                 >
                   <option value="">Select template…</option>
-                  {activeTemplates.map((t) => (
-                    <option key={t.id} value={t.id} disabled={t.metaApproved === false}>
-                      {t.name}{t.language ? ` (${t.language})` : ''}
-                      {t.metaApproved === false
-                        ? t.metaStatus === 'PENDING'
-                          ? ' — pending approval'
-                          : t.metaStatus === 'REJECTED'
-                            ? ' — rejected by Meta'
-                            : ' — not approved on WhatsApp'
-                        : ''}
-                    </option>
-                  ))}
+                  {activeTemplates.map((t) => {
+                    const block = templateSendBlock(t, messagingProvider);
+                    return (
+                      <option key={t.id} value={t.id} disabled={!!block}>
+                        {t.name}{t.language ? ` (${t.language})` : ''}{block}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               {preview && (
@@ -301,7 +309,7 @@ function BulkSendWhatsAppModal({ leads, templates, onClose, onStart }) {
   );
 }
 
-function SendWhatsAppModal({ lead, templates, onClose, onSent }) {
+function SendWhatsAppModal({ lead, templates, messagingProvider = 'whatsapp', onClose, onSent }) {
   const [templateId, setTemplateId] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -361,7 +369,9 @@ function SendWhatsAppModal({ lead, templates, onClose, onSent }) {
           <p className="text-sm text-slate-600">To: <strong>{lead.phone}</strong>{lead.fullName ? ` (${lead.fullName})` : ''}</p>
           {activeTemplates.length === 0 ? (
             <p className="text-amber-700 bg-amber-50 rounded-xl px-4 py-3 text-sm border border-amber-100">
-              No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.
+              {messagingProvider === 'manychat'
+                ? 'No templates yet. Add one in Leads → Templates and paste its ManyChat flow ns.'
+                : 'No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.'}
             </p>
           ) : (
             <>
@@ -373,18 +383,14 @@ function SendWhatsAppModal({ lead, templates, onClose, onSent }) {
                   onChange={(e) => setTemplateId(e.target.value)}
                 >
                   <option value="">Select template…</option>
-                  {activeTemplates.map((t) => (
-                    <option key={t.id} value={t.id} disabled={t.metaApproved === false}>
-                      {t.name}{t.language ? ` (${t.language})` : ''}
-                      {t.metaApproved === false
-                        ? t.metaStatus === 'PENDING'
-                          ? ' — pending approval'
-                          : t.metaStatus === 'REJECTED'
-                            ? ' — rejected by Meta'
-                            : ' — not approved on WhatsApp'
-                        : ''}
-                    </option>
-                  ))}
+                  {activeTemplates.map((t) => {
+                    const block = templateSendBlock(t, messagingProvider);
+                    return (
+                      <option key={t.id} value={t.id} disabled={!!block}>
+                        {t.name}{t.language ? ` (${t.language})` : ''}{block}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               {preview && (
@@ -419,7 +425,7 @@ function SendWhatsAppModal({ lead, templates, onClose, onSent }) {
   );
 }
 
-function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
+function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onClose, onUpdated }) {
   const [form, setForm] = useState({
     fullName: lead.fullName || '',
     status: lead.status || 'new',
@@ -428,6 +434,7 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
   const [messages, setMessages] = useState([]);
   const [conversationWindowOpen, setConversationWindowOpen] = useState(false);
   const [conversationWindowOpenUntil, setConversationWindowOpenUntil] = useState(null);
+  const [chatProvider, setChatProvider] = useState(messagingProvider);
   const [loadingMsg, setLoadingMsg] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -451,6 +458,7 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
         if (!Array.isArray(data)) {
           setConversationWindowOpen(!!data.conversationWindowOpen);
           setConversationWindowOpenUntil(data.conversationWindowOpenUntil || null);
+          if (data.messagingProvider) setChatProvider(data.messagingProvider);
         }
       }
     } finally {
@@ -700,7 +708,7 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
 
             {conversationWindowOpen ? (
               <div className="space-y-2">
-              {photoDraft && !voiceBusy && (
+              {chatProvider !== 'manychat' && photoDraft && !voiceBusy && (
                 <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2">
                   <img src={photoDraft.url} alt="" className="h-14 w-14 rounded-lg object-cover" />
                   <p className="flex-1 text-xs text-slate-500">
@@ -715,19 +723,23 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
                 </div>
               )}
               <div className="flex gap-2 items-end">
-                <VoiceRecordButton
-                  disabled={sendingReply || sendingPhoto}
-                  onBusyChange={setVoiceBusy}
-                  onError={setError}
-                  onSend={handleSendAudio}
-                />
+                {chatProvider !== 'manychat' && (
+                  <VoiceRecordButton
+                    disabled={sendingReply || sendingPhoto}
+                    onBusyChange={setVoiceBusy}
+                    onError={setError}
+                    onSend={handleSendAudio}
+                  />
+                )}
                 {!voiceBusy && (
                   <>
-                    <ImagePickButton
-                      disabled={sendingReply || sendingPhoto}
-                      onPick={stagePhoto}
-                      onError={setError}
-                    />
+                    {chatProvider !== 'manychat' && (
+                      <ImagePickButton
+                        disabled={sendingReply || sendingPhoto}
+                        onPick={stagePhoto}
+                        onError={setError}
+                      />
+                    )}
                     <textarea
                       className="input-field flex-1 min-h-[44px] max-h-28 text-sm resize-none py-2.5"
                       rows={2}
@@ -772,7 +784,9 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
             )}
             {!conversationWindowOpen && (
               <p className="text-[11px] text-slate-400">
-                Photos and voice messages can be sent after they reply, while the 24h window is open.
+                {chatProvider === 'manychat'
+                  ? 'ManyChat sends the template. After they reply, text can be sent here for 24 hours. Voice notes and photos are sent from ManyChat Live Chat.'
+                  : 'Photos and voice messages can be sent after they reply, while the 24h window is open.'}
               </p>
             )}
 
@@ -782,6 +796,7 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
                   {conversationWindowOpenUntil
                     ? `Window until ${new Date(conversationWindowOpenUntil).toLocaleString()}`
                     : '24h reply window active'}
+                  {chatProvider === 'manychat' ? ' · voice and photos in ManyChat Live Chat' : ''}
                 </p>
                 <button type="button" onClick={() => setShowSend(true)} className="text-xs text-indigo-600 hover:underline">
                   Send template instead
@@ -795,6 +810,7 @@ function LeadDetailModal({ lead, templates, onClose, onUpdated }) {
         <SendWhatsAppModal
           lead={{ ...lead, ...form }}
           templates={templates}
+          messagingProvider={chatProvider}
           onClose={() => setShowSend(false)}
           onSent={handleSent}
         />
@@ -878,6 +894,7 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
   const [subTab, setSubTab] = useState('leads');
   const [leads, setLeads] = useState([]);
   const [templates, setTemplates] = useState([]);
+  const [messagingProvider, setMessagingProvider] = useState('whatsapp');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -911,7 +928,15 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
       setLeads(leadsData);
       if (tplPromise) {
         const tplRes = await tplPromise;
-        if (tplRes.ok) setTemplates(await tplRes.json());
+        if (tplRes.ok) {
+          const tplData = await tplRes.json();
+          if (Array.isArray(tplData)) {
+            setTemplates(tplData);
+          } else {
+            setTemplates(tplData.templates || []);
+            if (tplData.messagingProvider) setMessagingProvider(tplData.messagingProvider);
+          }
+        }
       }
       if (silent && seenRevision) {
         revisionRef.current = seenRevision;
@@ -1313,6 +1338,7 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
         <LeadDetailModal
           lead={selectedLead}
           templates={templates}
+          messagingProvider={messagingProvider}
           onClose={() => setSelectedLead(null)}
           onUpdated={(updated) => {
             setSelectedLead(updated);
@@ -1335,6 +1361,7 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
         <BulkSendWhatsAppModal
           leads={selectedLeads}
           templates={templates}
+          messagingProvider={messagingProvider}
           onClose={() => setShowBulkSend(false)}
           onStart={handleBulkSendStart}
         />
