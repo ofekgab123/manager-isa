@@ -205,6 +205,12 @@ export async function ensureManyChatSubscriber(lead) {
   } catch (err) {
     const again = await findSubscriberByPhone(phoneDigits);
     if (again != null) return again;
+    const detail = JSON.stringify(err.payload?.details || '');
+    if (/already exists/i.test(detail)) {
+      throw new Error(
+        'This number already exists in ManyChat, but its contact ID is unknown to the system. It links automatically when the customer next messages (ManyChat webhook), or send from ManyChat Live Chat.',
+      );
+    }
     throw err;
   }
 }
