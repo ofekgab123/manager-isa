@@ -531,7 +531,7 @@ function Dashboard({ authUser, onLogout }) {
               }`}
             >
               <MessageSquare className="w-4 h-4" />
-              Leads
+              WhatsApp
               {leadsReplyCount > 0 && (
                 <span
                   className={`min-w-[1.25rem] h-5 px-1.5 rounded-full text-[10px] font-bold leading-none flex items-center justify-center shrink-0 ${

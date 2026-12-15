@@ -49,7 +49,7 @@ function MetaStatusBadge({ status }) {
   );
 }
 
-function TemplateFormModal({ template, onSave, onClose }) {
+function TemplateFormModal({ template, country = 'india', onSave, onClose }) {
   const isEdit = !!template;
   const lockedOnMeta = isEdit && !!(template.metaId || (template.source || '').includes('meta'));
   const [form, setForm] = useState({
@@ -102,6 +102,7 @@ function TemplateFormModal({ template, onSave, onClose }) {
         manychatFlowNs: form.manychatFlowNs.trim(),
         isActive: form.isActive,
         submitToMeta: form.submitToMeta,
+        country: template?.waCountry || country,
         metaId: template?.metaId || null,
       };
       const url = isEdit
@@ -305,8 +306,8 @@ function TemplateFormModal({ template, onSave, onClose }) {
 }
 
 export default function MessageTemplatesPanel() {
+  const [country, setCountry] = useState('india');
   const [templates, setTemplates] = useState([]);
-  const [messagingProvider, setMessagingProvider] = useState('whatsapp');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
@@ -316,21 +317,20 @@ export default function MessageTemplatesPanel() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`${API_BASE}/message-templates?active=0`);
+      const res = await fetch(`${API_BASE}/message-templates?active=0&country=${country}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load templates');
       if (Array.isArray(data)) {
         setTemplates(data);
       } else {
         setTemplates(data.templates || []);
-        if (data.messagingProvider) setMessagingProvider(data.messagingProvider);
       }
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [country]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -343,11 +343,25 @@ export default function MessageTemplatesPanel() {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <p className="text-sm text-slate-500">
-          {messagingProvider === 'manychat'
-            ? 'Sends use the ManyChat flow ns. Each {{variable}} in the body must be a custom field with the same name. For replies, add a ManyChat External Request: POST /api/webhooks/manychat with header X-Manychat-Secret.'
-            : 'Templates still send through WhatsApp until MANYCHAT_API_KEY is set. Paste a flow ns now and it will be used once that key is set.'}
-        </p>
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
+            {[{ id: 'india', label: 'India' }, { id: 'thailand', label: 'Thailand' }].map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCountry(c.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${country === c.id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-sm text-slate-500">
+            {country === 'thailand'
+              ? 'Templates of the Thailand WhatsApp account (+972 55-309-0593), sent directly through WhatsApp.'
+              : 'Templates of the India WhatsApp account (+972 53-388-4110), sent directly through WhatsApp.'}
+          </p>
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -436,6 +450,7 @@ export default function MessageTemplatesPanel() {
       {showForm && (
         <TemplateFormModal
           template={editing}
+          country={country}
           onSave={handleSaved}
           onClose={() => { setShowForm(false); setEditing(null); }}
         />

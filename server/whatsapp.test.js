@@ -1,0 +1,120 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeWaCountry,
+  whatsAppCredentials,
+  requireWhatsAppCredentials,
+  whatsAppCountryFromMetadata,
+  sendTextMessage,
+  sendTemplateMessage,
+  fetchWabaMessageTemplates,
+} from './whatsapp.js';
+import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead } from './leadsApi.js';
+
+const ENV = {
+  WHATSAPP_PHONE_NUMBER_ID: 'IN_PHONE_ID',
+  WHATSAPP_ACCESS_TOKEN: 'SHARED_TOKEN',
+  WHATSAPP_BUSINESS_ACCOUNT_ID: 'IN_WABA',
+  WHATSAPP_PHONE_NUMBER_ID_THAILAND: 'TH_PHONE_ID',
+  WHATSAPP_BUSINESS_ACCOUNT_ID_THAILAND: 'TH_WABA',
+};
+
+describe('per-country WhatsApp credentials', () => {
+  it('normalizes country names, defaulting to india', () => {
+    assert.equal(normalizeWaCountry('thailand'), 'thailand');
+    assert.equal(normalizeWaCountry('TH'), 'thailand');
+    assert.equal(normalizeWaCountry('india'), 'india');
+    assert.equal(normalizeWaCountry(null), 'india');
+  });
+
+  it('india uses the existing variables', () => {
+    const cfg = whatsAppCredentials('india', ENV);
+    assert.deepEqual(
+      [cfg.phoneNumberId, cfg.accessToken, cfg.wabaId],
+      ['IN_PHONE_ID', 'SHARED_TOKEN', 'IN_WABA'],
+    );
+  });
+
+  it('thailand uses its own phone number id and WABA, and falls back to the shared token only', () => {
+    const cfg = whatsAppCredentials('thailand', ENV);
+    assert.deepEqual(
+      [cfg.phoneNumberId, cfg.accessToken, cfg.wabaId],
+      ['TH_PHONE_ID', 'SHARED_TOKEN', 'TH_WABA'],
+    );
+    const own = whatsAppCredentials('thailand', { ...ENV, WHATSAPP_ACCESS_TOKEN_THAILAND: 'TH_TOKEN' });
+    assert.equal(own.accessToken, 'TH_TOKEN');
+  });
+
+  it('thailand never falls back to the india phone number or WABA', () => {
+    const env = {
+      WHATSAPP_PHONE_NUMBER_ID: 'IN_PHONE_ID',
+      WHATSAPP_ACCESS_TOKEN: 'SHARED_TOKEN',
+      WHATSAPP_BUSINESS_ACCOUNT_ID: 'IN_WABA',
+    };
+    const cfg = whatsAppCredentials('thailand', env);
+    assert.equal(cfg.phoneNumberId, '');
+    assert.equal(cfg.wabaId, '');
+    assert.throws(
+      () => requireWhatsAppCredentials('thailand', ['phoneNumberId', 'accessToken'], env),
+      /WHATSAPP_PHONE_NUMBER_ID_THAILAND/,
+    );
+    assert.throws(
+      () => requireWhatsAppCredentials('thailand', ['wabaId'], env),
+      /WHATSAPP_BUSINESS_ACCOUNT_ID_THAILAND/,
+    );
+  });
+
+  it('send functions fail with a clear error when thailand is not configured', async () => {
+    const saved = {};
+    for (const k of Object.keys(process.env)) {
+      if (k.startsWith('WHATSAPP_') && k.endsWith('_THAILAND')) {
+        saved[k] = process.env[k];
+        delete process.env[k];
+      }
+    }
+    try {
+      await assert.rejects(
+        sendTextMessage({ to: '0501234567', text: 'hi', country: 'thailand' }),
+        /WHATSAPP_PHONE_NUMBER_ID_THAILAND/,
+      );
+      await assert.rejects(
+        sendTemplateMessage({ to: '0501234567', templateName: 'x', country: 'thailand' }),
+        /WHATSAPP_PHONE_NUMBER_ID_THAILAND/,
+      );
+      await assert.rejects(fetchWabaMessageTemplates('thailand'), /WHATSAPP_BUSINESS_ACCOUNT_ID_THAILAND/);
+    } finally {
+      Object.assign(process.env, saved);
+    }
+  });
+});
+
+describe('inbound webhook country mapping', () => {
+  it('matches the configured phone number ids', () => {
+    assert.equal(whatsAppCountryFromMetadata({ phone_number_id: 'IN_PHONE_ID' }, ENV), 'india');
+    assert.equal(whatsAppCountryFromMetadata({ phone_number_id: 'TH_PHONE_ID' }, ENV), 'thailand');
+  });
+
+  it('falls back to the display phone number digits', () => {
+    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '+972 53-388-4110' }, {}), 'india');
+    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '055-309-0593' }, {}), null);
+    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '972553090593' }, {}), 'thailand');
+  });
+
+  it('returns null for unknown numbers', () => {
+    assert.equal(whatsAppCountryFromMetadata({ phone_number_id: 'OTHER' }, ENV), null);
+    assert.equal(whatsAppCountryFromMetadata(undefined, ENV), null);
+  });
+});
+
+describe('lead country routing', () => {
+  it('legacy leads without a country count as india', () => {
+    assert.equal(leadEffectiveCountry({}), 'india');
+    assert.equal(leadEffectiveCountry({ country: 'thailand' }), 'thailand');
+  });
+
+  it('both countries send through the WhatsApp Cloud API, never ManyChat', () => {
+    assert.equal(messagingProviderForCountry('india'), 'whatsapp');
+    assert.equal(messagingProviderForCountry('thailand'), 'whatsapp');
+    assert.equal(messagingProviderForLead({ country: 'thailand' }), 'whatsapp');
+  });
+});

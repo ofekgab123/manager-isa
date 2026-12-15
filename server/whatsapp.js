@@ -36,12 +36,80 @@ export function verifyWebhookSignature(rawBody, signatureHeader, appSecret) {
   }
 }
 
-function wabaAuth() {
-  const wabaId = (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!wabaId || !accessToken) {
-    throw new Error('WhatsApp Business Account is not configured (WHATSAPP_BUSINESS_ACCOUNT_ID / WHATSAPP_ACCESS_TOKEN)');
+/** Each country sends from its own WhatsApp Cloud API number (and WABA). */
+export const WHATSAPP_COUNTRIES = ['india', 'thailand'];
+
+export function normalizeWaCountry(country) {
+  const value = String(country || '').trim().toLowerCase();
+  return value === 'thailand' || value === 'th' ? 'thailand' : 'india';
+}
+
+const COUNTRY_ENV = {
+  india: {
+    phoneNumberId: 'WHATSAPP_PHONE_NUMBER_ID',
+    accessToken: 'WHATSAPP_ACCESS_TOKEN',
+    wabaId: 'WHATSAPP_BUSINESS_ACCOUNT_ID',
+    sharedAccessToken: null,
+  },
+  thailand: {
+    phoneNumberId: 'WHATSAPP_PHONE_NUMBER_ID_THAILAND',
+    accessToken: 'WHATSAPP_ACCESS_TOKEN_THAILAND',
+    wabaId: 'WHATSAPP_BUSINESS_ACCOUNT_ID_THAILAND',
+    sharedAccessToken: 'WHATSAPP_ACCESS_TOKEN',
+  },
+};
+
+/**
+ * Credentials for one country. Thailand never falls back to the India phone number or WABA;
+ * only the access token may fall back to the shared WHATSAPP_ACCESS_TOKEN.
+ */
+export function whatsAppCredentials(country, env = process.env) {
+  const key = normalizeWaCountry(country);
+  const names = COUNTRY_ENV[key];
+  const read = (name) => String(env[name] || '').trim();
+  const accessToken = read(names.accessToken) || (names.sharedAccessToken ? read(names.sharedAccessToken) : '');
+  return {
+    country: key,
+    names,
+    phoneNumberId: read(names.phoneNumberId),
+    wabaId: read(names.wabaId),
+    accessToken,
+  };
+}
+
+/** Throws a clear error naming the missing env var(s) for this country. */
+export function requireWhatsAppCredentials(country, fields, env = process.env) {
+  const cfg = whatsAppCredentials(country, env);
+  const missing = fields
+    .filter((field) => !cfg[field])
+    .map((field) => (field === 'accessToken' && cfg.names.sharedAccessToken
+      ? `${cfg.names.accessToken} or ${cfg.names.sharedAccessToken}`
+      : cfg.names[field]));
+  if (missing.length) {
+    throw new Error(`WhatsApp ${cfg.country} is not configured (missing ${missing.join(' / ')})`);
   }
+  return cfg;
+}
+
+const KNOWN_DISPLAY_NUMBERS = {
+  '972533884110': 'india',
+  '972553090593': 'thailand',
+};
+
+/** Which country number received a webhook message (Meta `value.metadata`). */
+export function whatsAppCountryFromMetadata(metadata, env = process.env) {
+  const phoneNumberId = String(metadata?.phone_number_id || '').trim();
+  if (phoneNumberId) {
+    for (const country of WHATSAPP_COUNTRIES) {
+      if (whatsAppCredentials(country, env).phoneNumberId === phoneNumberId) return country;
+    }
+  }
+  const digits = String(metadata?.display_phone_number || '').replace(/\D/g, '');
+  return KNOWN_DISPLAY_NUMBERS[digits] || null;
+}
+
+function wabaAuth(country) {
+  const { wabaId, accessToken } = requireWhatsAppCredentials(country, ['wabaId', 'accessToken']);
   return { wabaId, accessToken };
 }
 
@@ -94,10 +162,13 @@ export function buildTemplateComponents({ headerText, bodyText, footerText, exam
 }
 
 /** All WABA templates (any status). */
-export async function fetchWabaMessageTemplates() {
-  const wabaId = (process.env.WHATSAPP_BUSINESS_ACCOUNT_ID || '').trim();
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!wabaId || !accessToken) return [];
+export async function fetchWabaMessageTemplates(country = 'india') {
+  const cfg = whatsAppCredentials(country);
+  if (!cfg.wabaId || !cfg.accessToken) {
+    if (cfg.country === 'india') return [];
+    requireWhatsAppCredentials(cfg.country, ['wabaId', 'accessToken']);
+  }
+  const { wabaId, accessToken } = cfg;
 
   const fields = 'name,status,language,category,components,rejected_reason,id';
   let url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${wabaId}/message_templates?limit=100&fields=${fields}`;
@@ -119,8 +190,8 @@ export async function fetchWabaMessageTemplates() {
 }
 
 /** Approved templates from Meta WABA (message_templates API). */
-export async function fetchApprovedMessageTemplates() {
-  const all = await fetchWabaMessageTemplates();
+export async function fetchApprovedMessageTemplates(country = 'india') {
+  const all = await fetchWabaMessageTemplates(country);
   return all.filter((tpl) => tpl.status === 'APPROVED');
 }
 
@@ -132,8 +203,9 @@ export async function submitWabaMessageTemplate({
   bodyText,
   footerText,
   exampleValues = [],
+  country = 'india',
 }) {
-  const { wabaId, accessToken } = wabaAuth();
+  const { wabaId, accessToken } = wabaAuth(country);
   const waName = normalizeWaTemplateName(name);
   if (!waName) throw new Error('Template name is required');
   const body = toMetaBodyText(bodyText);
@@ -177,8 +249,9 @@ export async function updateWabaMessageTemplate(metaId, {
   bodyText,
   footerText,
   exampleValues = [],
+  country = 'india',
 }) {
-  const { accessToken } = wabaAuth();
+  const { accessToken } = wabaAuth(country);
   if (!metaId) throw new Error('Meta template id is required');
   const body = toMetaBodyText(bodyText);
   if (!body.trim()) throw new Error('Template body is required');
@@ -216,12 +289,9 @@ export async function sendTemplateMessage({
   templateName,
   language = 'en',
   variables = [],
+  country = 'india',
 }) {
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!phoneNumberId || !accessToken) {
-    throw new Error('WhatsApp API not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN)');
-  }
+  const { phoneNumberId, accessToken } = requireWhatsAppCredentials(country, ['phoneNumberId', 'accessToken']);
 
   const recipient = whatsAppRecipientDigits(to);
   if (!recipient) throw new Error('Invalid recipient phone');
@@ -284,20 +354,12 @@ const WHATSAPP_AUDIO_FILES = {
   'audio/amr': { filename: 'voice.amr', voice: false },
 };
 
-function whatsAppAccessToken() {
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!accessToken) {
-    throw new Error('WhatsApp API not configured (WHATSAPP_ACCESS_TOKEN)');
-  }
-  return accessToken;
+function whatsAppAccessToken(country) {
+  return requireWhatsAppCredentials(country, ['accessToken']).accessToken;
 }
 
-function phoneNumberAuth() {
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-  const accessToken = whatsAppAccessToken();
-  if (!phoneNumberId) {
-    throw new Error('WhatsApp API not configured (WHATSAPP_PHONE_NUMBER_ID)');
-  }
+function phoneNumberAuth(country) {
+  const { phoneNumberId, accessToken } = requireWhatsAppCredentials(country, ['phoneNumberId', 'accessToken']);
   return { phoneNumberId, accessToken };
 }
 
@@ -373,8 +435,8 @@ function assertMetaMediaUrl(url) {
 }
 
 /** Download a webhook media id (voice note or audio file) and keep the bytes. */
-export async function downloadWhatsAppMedia(mediaId) {
-  const accessToken = whatsAppAccessToken();
+export async function downloadWhatsAppMedia(mediaId, country = 'india') {
+  const accessToken = whatsAppAccessToken(country);
   const id = String(mediaId || '').trim();
   if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('Invalid WhatsApp media id');
 
@@ -406,8 +468,8 @@ export async function downloadWhatsAppMedia(mediaId) {
   return { buffer, mimeType };
 }
 
-export async function uploadWhatsAppAudio({ buffer, mimeType, filename }) {
-  const { phoneNumberId, accessToken } = phoneNumberAuth();
+export async function uploadWhatsAppAudio({ buffer, mimeType, filename, country = 'india' }) {
+  const { phoneNumberId, accessToken } = phoneNumberAuth(country);
   const form = new FormData();
   form.append('messaging_product', 'whatsapp');
   const bytes = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
@@ -427,8 +489,8 @@ export async function uploadWhatsAppAudio({ buffer, mimeType, filename }) {
 }
 
 /** Free-form image inside the 24h customer service window. */
-export async function sendImageMessage({ to, mediaId, caption = '' }) {
-  const { phoneNumberId, accessToken } = phoneNumberAuth();
+export async function sendImageMessage({ to, mediaId, caption = '', country = 'india' }) {
+  const { phoneNumberId, accessToken } = phoneNumberAuth(country);
   const recipient = whatsAppRecipientDigits(to);
   if (!recipient) throw new Error('Invalid recipient phone');
   const id = String(mediaId || '').trim();
@@ -467,8 +529,8 @@ export async function sendImageMessage({ to, mediaId, caption = '' }) {
 }
 
 /** Free-form audio inside the 24h customer service window. `voice` shows it as a voice note. */
-export async function sendAudioMessage({ to, mediaId, voice = false }) {
-  const { phoneNumberId, accessToken } = phoneNumberAuth();
+export async function sendAudioMessage({ to, mediaId, voice = false, country = 'india' }) {
+  const { phoneNumberId, accessToken } = phoneNumberAuth(country);
   const recipient = whatsAppRecipientDigits(to);
   if (!recipient) throw new Error('Invalid recipient phone');
   const id = String(mediaId || '').trim();
@@ -506,12 +568,8 @@ export async function sendAudioMessage({ to, mediaId, voice = false }) {
 }
 
 /** Free-form text within the 24h customer service window. */
-export async function sendTextMessage({ to, text }) {
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
-  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
-  if (!phoneNumberId || !accessToken) {
-    throw new Error('WhatsApp API not configured (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN)');
-  }
+export async function sendTextMessage({ to, text, country = 'india' }) {
+  const { phoneNumberId, accessToken } = requireWhatsAppCredentials(country, ['phoneNumberId', 'accessToken']);
 
   const body = String(text || '').trim();
   if (!body) throw new Error('Message text is required');

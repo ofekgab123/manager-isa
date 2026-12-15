@@ -41,11 +41,10 @@ import {
   normalizeWaTemplateName,
   toMetaBodyText,
   extractBodyPlaceholders,
+  normalizeWaCountry,
+  whatsAppCountryFromMetadata,
 } from './whatsapp.js';
 import {
-  deliverManyChatFlow,
-  deliverManyChatText,
-  manychatConfigured,
   manyChatWebhookAuthorized,
   normalizeManyChatFlowNs,
   parseManyChatInbound,
@@ -72,6 +71,23 @@ function normalizeLeadCountry(country) {
   if (value === 'th' || value === 'thailand') return 'thailand';
   if (value === 'in' || value === 'india') return 'india';
   return null;
+}
+
+/** Leads created before country scoping belonged to the original India-only view. */
+export function leadEffectiveCountry(lead) {
+  return normalizeLeadCountry(lead?.country) || 'india';
+}
+
+/**
+ * Both countries send directly through the WhatsApp Cloud API, each from its own number:
+ * India +972 53-388-4110, Thailand +972 55-309-0593. ManyChat is no longer used for sending.
+ */
+export function messagingProviderForCountry() {
+  return 'whatsapp';
+}
+
+export function messagingProviderForLead() {
+  return 'whatsapp';
 }
 
 function buildLeadRecord({
@@ -134,18 +150,18 @@ function placeholderCount(text) {
   return (String(text || '').match(/\{\{\d+\}\}/g) || []).length;
 }
 
-async function loadApprovedMetaTemplates() {
+async function loadApprovedMetaTemplates(country) {
   try {
-    return await fetchApprovedMessageTemplates();
+    return await fetchApprovedMessageTemplates(country);
   } catch (err) {
     console.error('Failed to fetch Meta templates:', err.message);
     return null;
   }
 }
 
-async function loadAllMetaTemplates() {
+async function loadAllMetaTemplates(country) {
   try {
-    return await fetchWabaMessageTemplates();
+    return await fetchWabaMessageTemplates(country);
   } catch (err) {
     console.error('Failed to fetch Meta templates:', err.message);
     return null;
@@ -239,69 +255,7 @@ function resolveTemplateForSend(template, metaApproved) {
   };
 }
 
-async function sendTemplateViaManyChat(lead, template, sentBy) {
-  const flowNs = normalizeManyChatFlowNs(template.manychatFlowNs);
-  if (!flowNs) {
-    throw new Error(
-      `Template "${template.name || template.waTemplateName}" has no ManyChat flow. Add the flow ns in Leads → Templates.`,
-    );
-  }
-
-  const variables = templateVariablesForLead(template, lead);
-  const bodyPreview = previewBody(template, lead);
-  const missingIdx = variables.findIndex((v) => !String(v ?? '').trim());
-  if (missingIdx >= 0) {
-    const varName = template.variables?.[missingIdx] || `#${missingIdx + 1}`;
-    throw new Error(
-      `Template parameter "${varName}" is empty. Fill the lead field or set a default in Leads → Templates.`,
-    );
-  }
-
-  const fields = {};
-  (template.variables || []).forEach((key, i) => {
-    if (key) fields[key] = variables[i];
-  });
-  const result = await deliverManyChatFlow(lead, { flowNs, fields });
-
-  const now = new Date().toISOString();
-  const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const message = {
-    id: msgId,
-    leadId: lead.id,
-    phone: lead.phone,
-    direction: 'outbound',
-    messageType: 'template',
-    templateId: template.id,
-    waTemplateName: template.waTemplateName || null,
-    manychatFlowNs: flowNs,
-    body: bodyPreview,
-    waMessageId: null,
-    status: 'sent',
-    sentBy,
-    sentAt: now,
-    deliveredAt: null,
-    readAt: null,
-    repliedAt: null,
-    inboundBody: null,
-    provider: 'manychat',
-  };
-  await insertMessageData(msgId, message);
-
-  const updatedLead = {
-    ...lead,
-    manychatSubscriberId: result.subscriberId,
-    status: lead.status === 'new' ? 'contacted' : lead.status,
-    lastContactedAt: now,
-    lastContactedBy: sentBy,
-    updatedAt: now,
-  };
-  await updateLeadData(lead.id, updatedLead);
-  return { message, lead: updatedLead };
-}
-
 async function sendTemplateToLead(lead, template, sentBy, metaApproved) {
-  if (manychatConfigured()) return sendTemplateViaManyChat(lead, template, sentBy);
-
   const resolved =
     template.waTemplateName && template.metaApproved != null && Array.isArray(template.variables)
       ? template
@@ -318,7 +272,7 @@ async function sendTemplateToLead(lead, template, sentBy, metaApproved) {
   if (missingIdx >= 0) {
     const varName = resolved.variables?.[missingIdx] || `#${missingIdx + 1}`;
     throw new Error(
-      `Template parameter "${varName}" is empty. Fill the lead field or set a default in Leads → Templates.`,
+      `Template parameter "${varName}" is empty. Fill the lead field or set a default in WhatsApp → Templates.`,
     );
   }
 
@@ -327,6 +281,7 @@ async function sendTemplateToLead(lead, template, sentBy, metaApproved) {
     templateName: resolved.waTemplateName,
     language: resolved.language || 'en',
     variables,
+    country: leadEffectiveCountry(lead),
   });
 
   const now = new Date().toISOString();
@@ -432,9 +387,9 @@ function attachMetaStatus(record, anyMeta, fallback = {}) {
 }
 
 /** Meta templates (all statuses) merged with local DB overrides (same name + language). */
-async function getMergedTemplates({ activeOnly = false } = {}) {
+async function getMergedTemplates({ activeOnly = false, country = 'india' } = {}) {
   const local = await readMessageTemplates();
-  const allMeta = await loadAllMetaTemplates();
+  const allMeta = await loadAllMetaTemplates(country);
   const metaList = allMeta || [];
   const approved = metaList.filter((m) => m.status === 'APPROVED');
 
@@ -562,11 +517,11 @@ function safeMediaContentType(mime) {
   return 'application/octet-stream';
 }
 
-async function storeInboundWhatsAppMedia(messageId, media, fallbackMime) {
+async function storeInboundWhatsAppMedia(messageId, media, fallbackMime, country = 'india') {
   const waMediaId = String(media.id);
   const declaredMime = media.mime_type || null;
   try {
-    const file = await downloadWhatsAppMedia(waMediaId);
+    const file = await downloadWhatsAppMedia(waMediaId, country);
     if (file.buffer.length > MAX_INBOUND_AUDIO_BYTES) {
       console.error('Inbound WhatsApp media too large', file.buffer.length);
       return { waMediaId, mediaMime: declaredMime, mediaStored: false };
@@ -580,8 +535,8 @@ async function storeInboundWhatsAppMedia(messageId, media, fallbackMime) {
   }
 }
 
-async function captureInboundAudio(messageId, audio) {
-  const stored = await storeInboundWhatsAppMedia(messageId, audio, 'audio/ogg');
+async function captureInboundAudio(messageId, audio, country = 'india') {
+  const stored = await storeInboundWhatsAppMedia(messageId, audio, 'audio/ogg', country);
   return {
     ...stored,
     audioMime: stored.mediaMime,
@@ -590,8 +545,8 @@ async function captureInboundAudio(messageId, audio) {
   };
 }
 
-async function captureInboundImage(messageId, image) {
-  const stored = await storeInboundWhatsAppMedia(messageId, image, image.mime_type || 'image/jpeg');
+async function captureInboundImage(messageId, image, country = 'india') {
+  const stored = await storeInboundWhatsAppMedia(messageId, image, image.mime_type || 'image/jpeg', country);
   return {
     ...stored,
     imageMime: stored.mediaMime,
@@ -697,6 +652,7 @@ export function registerWhatsAppWebhook(app) {
           }
 
           if (value.messages) {
+            const waCountry = whatsAppCountryFromMetadata(value.metadata) || 'india';
             for (const msg of value.messages) {
               const from = msg.from;
               const phoneKey = israeliMobileKey(from);
@@ -705,7 +661,7 @@ export function registerWhatsAppWebhook(app) {
               let lead = await findLeadByPhoneKey(phoneKey);
               if (!lead) {
                 const created = {
-                  ...buildLeadRecord({ phone: from, source: 'whatsapp_inbound' }),
+                  ...buildLeadRecord({ phone: from, source: 'whatsapp_inbound', country: waCountry }),
                   ...whatsAppFirstTouch({}, msg, value.metadata),
                 };
                 await insertLeadData(created.id, created);
@@ -719,9 +675,9 @@ export function registerWhatsAppWebhook(app) {
               const audio = inboundAudioPayload(msg);
               const image = audio ? null : inboundImagePayload(msg);
               const mediaFields = audio
-                ? await captureInboundAudio(msgId, audio)
+                ? await captureInboundAudio(msgId, audio, waCountry)
                 : image
-                  ? await captureInboundImage(msgId, image)
+                  ? await captureInboundImage(msgId, image, waCountry)
                   : null;
               const inboundBody = inboundMessageText(msg);
               await insertMessageData(msgId, {
@@ -899,6 +855,8 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       let leads = await readLeads();
       leads = visibleLeadsForUser(leads, req.user);
       const { status, q } = req.query;
+      const countryFilter = normalizeLeadCountry(req.query.country);
+      if (countryFilter) leads = leads.filter((l) => leadEffectiveCountry(l) === countryFilter);
       if (status) leads = leads.filter((l) => l.status === status);
       if (q) {
         const query = String(q).toLowerCase();
@@ -1053,7 +1011,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         messages,
         conversationWindowOpen: isConversationWindowOpen(lead),
         conversationWindowOpenUntil: lead.conversationWindowOpenUntil || null,
-        messagingProvider: manychatConfigured() ? 'manychat' : 'whatsapp',
+        messagingProvider: messagingProviderForLead(lead),
       });
     } catch (err) {
       res.status(500).json({ error: err.message });
@@ -1074,7 +1032,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
 
       let media = await readMessageAudio(message.id);
       if (!media && message.waMediaId) {
-        const file = await downloadWhatsAppMedia(message.waMediaId);
+        const file = await downloadWhatsAppMedia(message.waMediaId, leadEffectiveCountry(lead));
         const mime = file.mimeType || message.mediaMime || message.imageMime || message.audioMime
           || (kind === 'image' ? 'image/jpeg' : 'audio/ogg');
         await insertMessageAudio(message.id, mime, file.buffer);
@@ -1113,12 +1071,13 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       );
       if (!lead) return res.status(404).json({ error: 'Lead not found' });
 
-      const templates = await getMergedTemplates({ activeOnly: true });
+      const leadCountry = leadEffectiveCountry(lead);
+      const templates = await getMergedTemplates({ activeOnly: true, country: leadCountry });
       const template = templates.find((t) => t.id === templateId);
       if (!template) return res.status(404).json({ error: 'Template not found or inactive' });
 
       const sentBy = req.user?.id || req.user?.username || null;
-      const metaApproved = manychatConfigured() ? [] : ((await loadApprovedMetaTemplates()) || []);
+      const metaApproved = (await loadApprovedMetaTemplates(leadCountry)) || [];
       const result = await sendTemplateToLead(lead, template, sentBy, metaApproved);
       res.json(result);
     } catch (err) {
@@ -1138,21 +1097,24 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       }
 
       const leads = visibleLeadsForUser(await readLeads(), req.user);
-      const templates = await getMergedTemplates({ activeOnly: true });
+      const selectedLeads = leadIds.map((id) => leads.find((l) => l.id === id)).filter(Boolean);
+      const countries = new Set(selectedLeads.map(leadEffectiveCountry));
+      if (countries.size > 1) {
+        return res.status(400).json({
+          error: 'Select leads from one country only (India and Thailand send from different numbers).',
+        });
+      }
+      const bulkCountry = [...countries][0] || 'india';
+
+      const templates = await getMergedTemplates({ activeOnly: true, country: bulkCountry });
       const template = templates.find((t) => t.id === templateId);
       if (!template) return res.status(404).json({ error: 'Template not found or inactive' });
 
-      const useManyChat = manychatConfigured();
-      const metaApproved = useManyChat ? [] : ((await loadApprovedMetaTemplates()) || []);
-      const resolved = useManyChat ? template : resolveTemplateForSend(template, metaApproved);
-      if (!useManyChat && metaApproved.length > 0 && !resolved.metaApproved) {
+      const metaApproved = (await loadApprovedMetaTemplates(bulkCountry)) || [];
+      const resolved = resolveTemplateForSend(template, metaApproved);
+      if (metaApproved.length > 0 && !resolved.metaApproved) {
         return res.status(400).json({
-          error: `WhatsApp template "${template.waTemplateName || template.name}" is not approved on this account. Use the exact Meta name (lowercase_with_underscores), e.g. new_customer_no_answer.`,
-        });
-      }
-      if (useManyChat && !normalizeManyChatFlowNs(template.manychatFlowNs)) {
-        return res.status(400).json({
-          error: `Template "${template.name || template.waTemplateName}" has no ManyChat flow. Add the flow ns in Leads → Templates.`,
+          error: `WhatsApp template "${template.waTemplateName || template.name}" is not approved on the ${bulkCountry} account. Use the exact Meta name (lowercase_with_underscores), e.g. new_customer_no_answer.`,
         });
       }
 
@@ -1217,15 +1179,11 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         });
       }
 
-      let result;
-      let manychatSubscriberId = lead.manychatSubscriberId || null;
-      if (manychatConfigured()) {
-        const sent = await deliverManyChatText(lead, body);
-        manychatSubscriberId = sent.subscriberId;
-        result = { waMessageId: null };
-      } else {
-        result = await sendTextMessage({ to: lead.phone, text: body });
-      }
+      const result = await sendTextMessage({
+        to: lead.phone,
+        text: body,
+        country: leadEffectiveCountry(lead),
+      });
 
       const now = new Date().toISOString();
       const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1246,13 +1204,12 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         readAt: null,
         repliedAt: null,
         inboundBody: null,
-        provider: manychatConfigured() ? 'manychat' : 'whatsapp',
+        provider: 'whatsapp',
       };
       await insertMessageData(msgId, message);
 
       const updatedLead = {
         ...lead,
-        manychatSubscriberId,
         lastContactedAt: now,
         lastContactedBy: req.user?.id || req.user?.username || null,
         updatedAt: now,
@@ -1276,11 +1233,6 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         (l) => l.id === req.params.id && leadVisibleToUser(l, req.user),
       );
       if (!lead) return res.status(404).json({ error: 'Lead not found' });
-      if (manychatConfigured()) {
-        return res.status(400).json({
-          error: 'Voice messages are sent from ManyChat Live Chat.',
-        });
-      }
       if (!isConversationWindowOpen(lead)) {
         return res.status(400).json({
           error: 'Conversation window closed. Send an approved template to start or re-open the conversation.',
@@ -1299,15 +1251,18 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         return res.status(400).json({ error: 'Recording is too short' });
       }
 
+      const leadCountry = leadEffectiveCountry(lead);
       const mediaId = await uploadWhatsAppAudio({
         buffer,
         mimeType: file.mimeType,
         filename: file.filename,
+        country: leadCountry,
       });
       const result = await sendAudioMessage({
         to: lead.phone,
         mediaId,
         voice: file.voice,
+        country: leadCountry,
       });
 
       const now = new Date().toISOString();
@@ -1364,11 +1319,6 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         (l) => l.id === req.params.id && leadVisibleToUser(l, req.user),
       );
       if (!lead) return res.status(404).json({ error: 'Lead not found' });
-      if (manychatConfigured()) {
-        return res.status(400).json({
-          error: 'Photos are sent from ManyChat Live Chat.',
-        });
-      }
       if (!isConversationWindowOpen(lead)) {
         return res.status(400).json({
           error: 'Conversation window closed. Send an approved template to start or re-open the conversation.',
@@ -1379,12 +1329,14 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const file = imageFileForWhatsApp(req.body?.mimeType);
       const buffer = decodeImageBase64(req.body?.imageBase64);
       const caption = String(req.body?.caption || '').trim().slice(0, 1024);
+      const leadCountry = leadEffectiveCountry(lead);
       const mediaId = await uploadWhatsAppAudio({
         buffer,
         mimeType: file.mimeType,
         filename: file.filename,
+        country: leadCountry,
       });
-      const result = await sendImageMessage({ to: lead.phone, mediaId, caption });
+      const result = await sendImageMessage({ to: lead.phone, mediaId, caption, country: leadCountry });
 
       const now = new Date().toISOString();
       const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1434,8 +1386,11 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
   app.get('/api/message-templates', requireLeadsAccess, async (req, res) => {
     try {
       const activeOnly = req.query.active !== '0';
-      const messagingProvider = manychatConfigured() ? 'manychat' : 'whatsapp';
-      const templates = (await getMergedTemplates({ activeOnly })).map((template) => ({
+      const requestedCountry = normalizeLeadCountry(req.query.country)
+        || (req.user?.isAdmin ? null : normalizeLeadCountry(req.user?.country))
+        || 'india';
+      const messagingProvider = messagingProviderForCountry(requestedCountry);
+      const templates = (await getMergedTemplates({ activeOnly, country: requestedCountry })).map((template) => ({
         ...template,
         messagingProvider,
       }));
@@ -1456,9 +1411,11 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         return res.status(400).json({ error: 'Template body is required to submit to Meta' });
       }
 
+      const waCountry = normalizeWaCountry(body.country);
       let metaResult = null;
       if (body.submitToMeta) {
         metaResult = await submitWabaMessageTemplate({
+          country: waCountry,
           name: fields.waTemplateName,
           language: fields.language,
           category: fields.category,
@@ -1472,6 +1429,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const tpl = {
         id: `TPL-${Date.now()}`,
         ...fields,
+        waCountry,
         metaId: metaResult?.id || null,
         metaStatus: metaResult?.status || 'LOCAL',
         metaApproved: metaResult?.status === 'APPROVED',
@@ -1504,10 +1462,12 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       }
 
       const existingMetaId = prev?.metaId || body.metaId || null;
+      const waCountry = normalizeWaCountry(body.country || prev?.waCountry);
       let metaResult = null;
       if (body.submitToMeta) {
         if (existingMetaId) {
           metaResult = await updateWabaMessageTemplate(existingMetaId, {
+            country: waCountry,
             category: fields.category,
             headerText: fields.headerText,
             bodyText: toMetaBodyText(fields.bodyPreview),
@@ -1516,6 +1476,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
           });
         } else {
           metaResult = await submitWabaMessageTemplate({
+            country: waCountry,
             name: fields.waTemplateName,
             language: fields.language,
             category: fields.category,
@@ -1531,6 +1492,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         ...(prev || {}),
         id: prev?.id || `TPL-${Date.now()}`,
         ...fields,
+        waCountry,
         metaId: metaResult?.id || existingMetaId || prev?.metaId || null,
         metaStatus: metaResult?.status || prev?.metaStatus || (existingMetaId ? 'PENDING' : 'LOCAL'),
         metaApproved: (metaResult?.status || prev?.metaStatus) === 'APPROVED',

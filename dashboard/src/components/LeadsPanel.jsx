@@ -254,8 +254,8 @@ function BulkSendWhatsAppModal({ leads, templates, messagingProvider = 'whatsapp
           {activeTemplates.length === 0 ? (
             <p className="text-amber-700 bg-amber-50 rounded-xl px-4 py-3 text-sm border border-amber-100">
               {messagingProvider === 'manychat'
-                ? 'No templates yet. Add one in Leads → Templates and paste its ManyChat flow ns.'
-                : 'No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.'}
+                ? 'No templates yet. Add one in WhatsApp → Templates and paste its ManyChat flow ns.'
+                : 'No approved WhatsApp templates found. Submit a template from WhatsApp → Templates and wait for Meta approval.'}
             </p>
           ) : (
             <>
@@ -370,8 +370,8 @@ function SendWhatsAppModal({ lead, templates, messagingProvider = 'whatsapp', on
           {activeTemplates.length === 0 ? (
             <p className="text-amber-700 bg-amber-50 rounded-xl px-4 py-3 text-sm border border-amber-100">
               {messagingProvider === 'manychat'
-                ? 'No templates yet. Add one in Leads → Templates and paste its ManyChat flow ns.'
-                : 'No approved WhatsApp templates found. Submit a template from Leads → Templates and wait for Meta approval.'}
+                ? 'No templates yet. Add one in WhatsApp → Templates and paste its ManyChat flow ns.'
+                : 'No approved WhatsApp templates found. Submit a template from WhatsApp → Templates and wait for Meta approval.'}
             </p>
           ) : (
             <>
@@ -819,7 +819,7 @@ function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onCl
   );
 }
 
-function AddLeadModal({ onClose, onCreated, authCountry = null }) {
+function AddLeadModal({ onClose, onCreated, authCountry = null, leadCountry = null }) {
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [saving, setSaving] = useState(false);
@@ -837,7 +837,7 @@ function AddLeadModal({ onClose, onCreated, authCountry = null }) {
       const res = await fetch(`${API_BASE}/leads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, fullName }),
+        body: JSON.stringify({ phone, fullName, ...(leadCountry ? { country: leadCountry } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Create failed');
@@ -891,7 +891,10 @@ async function fetchRevision(path) {
 
 export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHandled }) {
   const { job, startBulkSend } = useBulkSend();
-  const [subTab, setSubTab] = useState('leads');
+  const isAdmin = !!authUser?.isAdmin;
+  const [subTab, setSubTab] = useState(isAdmin ? 'india' : 'leads');
+  /** Admin India / Thailand tabs scope the list; other users are scoped by the API. */
+  const leadsCountry = isAdmin && (subTab === 'india' || subTab === 'thailand') ? subTab : null;
   const [leads, setLeads] = useState([]);
   const [templates, setTemplates] = useState([]);
   const [messagingProvider, setMessagingProvider] = useState('whatsapp');
@@ -919,9 +922,10 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set('q', search.trim());
+      if (leadsCountry) params.set('country', leadsCountry);
       const qs = params.toString();
       const leadsPromise = fetch(`${API_BASE}/leads${qs ? `?${qs}` : ''}`);
-      const tplPromise = silent ? null : fetch(`${API_BASE}/message-templates`);
+      const tplPromise = silent ? null : fetch(`${API_BASE}/message-templates${leadsCountry ? `?country=${leadsCountry}` : ''}`);
       const leadsRes = await leadsPromise;
       const leadsData = await leadsRes.json();
       if (!leadsRes.ok) throw new Error(leadsData.error || 'Failed to load leads');
@@ -949,9 +953,16 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [search]);
+  }, [search, leadsCountry]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    setSelectedLeadIds(new Set());
+    setStatusFilter('');
+    setLeads([]);
+    revisionRef.current = null;
+  }, [leadsCountry]);
 
   useEffect(() => {
     const tick = () => {
@@ -1006,7 +1017,7 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
       const res = await fetch(`${API_BASE}/leads/import`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leads: parsed }),
+        body: JSON.stringify({ leads: parsed, ...(leadsCountry ? { country: leadsCountry } : {}) }),
       });
       const responseText = await res.text();
       let result = {};
@@ -1129,14 +1140,20 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
   return (
     <div className="space-y-5 animate-fade-in">
       <div className="flex gap-1.5 bg-slate-100 rounded-xl p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setSubTab('leads')}
-          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${subTab === 'leads' ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
-        >
-          <UserPlus className="w-4 h-4" />
-          Leads
-        </button>
+        {(isAdmin
+          ? [{ id: 'india', label: 'India' }, { id: 'thailand', label: 'Thailand' }]
+          : [{ id: 'leads', label: 'WhatsApp' }]
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => setSubTab(tab.id)}
+            className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-all ${subTab === tab.id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}
+          >
+            <UserPlus className="w-4 h-4" />
+            {tab.label}
+          </button>
+        ))}
         {authUser?.isAdmin && (
           <button
             type="button"
@@ -1325,6 +1342,7 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
       {showAdd && (
         <AddLeadModal
           authCountry={authUser?.country}
+          leadCountry={leadsCountry}
           onClose={() => setShowAdd(false)}
           onCreated={(created) => {
             setShowAdd(false);
