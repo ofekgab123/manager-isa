@@ -92,8 +92,8 @@ export function requireWhatsAppCredentials(country, fields, env = process.env) {
 }
 
 const KNOWN_DISPLAY_NUMBERS = {
-  '972533884110': 'india',
-  '972553090593': 'thailand',
+  '972772319007': 'india',
+  '972533884110': 'thailand',
 };
 
 /** Which country number received a webhook message (Meta `value.metadata`). */

@@ -80,7 +80,7 @@ export function leadEffectiveCountry(lead) {
 
 /**
  * Both countries send directly through the WhatsApp Cloud API, each from its own number:
- * India +972 53-388-4110, Thailand +972 55-309-0593. ManyChat is no longer used for sending.
+ * India +972 77-231-9007, Thailand +972 53-388-4110. ManyChat is no longer used for sending.
  */
 export function messagingProviderForCountry() {
   return 'whatsapp';

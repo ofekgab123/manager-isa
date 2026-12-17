@@ -358,8 +358,8 @@ export default function MessageTemplatesPanel() {
           </div>
           <p className="text-sm text-slate-500">
             {country === 'thailand'
-              ? 'Templates of the Thailand WhatsApp account (+972 55-309-0593), sent directly through WhatsApp.'
-              : 'Templates of the India WhatsApp account (+972 53-388-4110), sent directly through WhatsApp.'}
+              ? 'Templates of the Thailand WhatsApp account (+972 53-388-4110), sent directly through WhatsApp.'
+              : 'Templates of the India WhatsApp account (+972 77-231-9007), sent directly through WhatsApp.'}
           </p>
         </div>
         <div className="flex items-center gap-2">

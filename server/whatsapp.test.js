@@ -95,9 +95,9 @@ describe('inbound webhook country mapping', () => {
   });
 
   it('falls back to the display phone number digits', () => {
-    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '+972 53-388-4110' }, {}), 'india');
+    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '+972 77-231-9007' }, {}), 'india');
     assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '055-309-0593' }, {}), null);
-    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '972553090593' }, {}), 'thailand');
+    assert.equal(whatsAppCountryFromMetadata({ display_phone_number: '972533884110' }, {}), 'thailand');
   });
 
   it('returns null for unknown numbers', () => {
