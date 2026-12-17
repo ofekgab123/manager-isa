@@ -660,7 +660,7 @@ export function registerWhatsAppWebhook(app) {
               const phoneKey = israeliMobileKey(from);
               if (!phoneKey) continue;
 
-              let lead = await findLeadByPhoneKey(phoneKey);
+              let lead = await findLeadByPhoneKey(phoneKey, receivedOn);
               if (!lead) {
                 const created = {
                   ...buildLeadRecord({ phone: from, source: 'whatsapp_inbound', country: waCountry }),

@@ -723,11 +723,17 @@ export async function deleteLeadsByIds(ids) {
   return { deleted: rowCount };
 }
 
-export async function findLeadByPhoneKey(phoneKey) {
+/**
+ * The same phone can have one lead per country. With `preferCountry` the lead of that country
+ * wins; a phone with a single lead still returns it, whatever its country.
+ */
+export async function findLeadByPhoneKey(phoneKey, preferCountry = null) {
   if (!phoneKey) return null;
   const { rows } = await pool.query(
-    `SELECT data FROM leads WHERE data->>'phoneKey' = $1 LIMIT 1`,
-    [phoneKey],
+    `SELECT data FROM leads WHERE data->>'phoneKey' = $1
+     ORDER BY (COALESCE(NULLIF(data->>'country', ''), 'india') = $2) DESC NULLS LAST
+     LIMIT 1`,
+    [phoneKey, preferCountry],
   );
   return rows[0]?.data ?? null;
 }
