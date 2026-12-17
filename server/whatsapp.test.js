@@ -8,6 +8,7 @@ import {
   sendTextMessage,
   sendTemplateMessage,
   fetchWabaMessageTemplates,
+  whatsAppSendCountry,
 } from './whatsapp.js';
 import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead } from './leadsApi.js';
 
@@ -116,5 +117,22 @@ describe('lead country routing', () => {
     assert.equal(messagingProviderForCountry('india'), 'whatsapp');
     assert.equal(messagingProviderForCountry('thailand'), 'whatsapp');
     assert.equal(messagingProviderForLead({ country: 'thailand' }), 'whatsapp');
+  });
+});
+
+describe('whatsAppSendCountry', () => {
+  const now = new Date('2026-12-17T10:00:00Z');
+  const open = '2026-12-17T20:00:00Z';
+  const closed = '2026-12-16T10:00:00Z';
+
+  it('answers from the number the customer wrote to while the window is open', () => {
+    const lead = { country: 'india', waChannel: 'thailand', conversationWindowOpenUntil: open };
+    assert.equal(whatsAppSendCountry(lead, now), 'thailand');
+  });
+
+  it('uses the lead country once the window closed or with no known channel', () => {
+    assert.equal(whatsAppSendCountry({ country: 'india', waChannel: 'thailand', conversationWindowOpenUntil: closed }, now), 'india');
+    assert.equal(whatsAppSendCountry({ country: 'thailand', conversationWindowOpenUntil: open }, now), 'thailand');
+    assert.equal(whatsAppSendCountry({}, now), 'india');
   });
 });

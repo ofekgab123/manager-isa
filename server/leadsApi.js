@@ -43,6 +43,7 @@ import {
   extractBodyPlaceholders,
   normalizeWaCountry,
   whatsAppCountryFromMetadata,
+  whatsAppSendCountry,
 } from './whatsapp.js';
 import {
   manyChatWebhookAuthorized,
@@ -281,7 +282,7 @@ async function sendTemplateToLead(lead, template, sentBy, metaApproved) {
     templateName: resolved.waTemplateName,
     language: resolved.language || 'en',
     variables,
-    country: leadEffectiveCountry(lead),
+    country: whatsAppSendCountry(lead),
   });
 
   const now = new Date().toISOString();
@@ -652,7 +653,8 @@ export function registerWhatsAppWebhook(app) {
           }
 
           if (value.messages) {
-            const waCountry = whatsAppCountryFromMetadata(value.metadata) || 'india';
+            const receivedOn = whatsAppCountryFromMetadata(value.metadata);
+            const waCountry = receivedOn || 'india';
             for (const msg of value.messages) {
               const from = msg.from;
               const phoneKey = israeliMobileKey(from);
@@ -703,6 +705,7 @@ export function registerWhatsAppWebhook(app) {
               const windowUntil = conversationWindowOpenUntilFromInbound(now);
               await updateLeadData(lead.id, {
                 ...lead,
+                ...(receivedOn ? { waChannel: receivedOn } : {}),
                 status: lead.status === 'new' ? 'contacted' : lead.status,
                 lastInboundAt: now,
                 lastInboundPreview: inboundBody.slice(0, 200),
@@ -1182,7 +1185,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const result = await sendTextMessage({
         to: lead.phone,
         text: body,
-        country: leadEffectiveCountry(lead),
+        country: whatsAppSendCountry(lead),
       });
 
       const now = new Date().toISOString();
@@ -1251,18 +1254,18 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
         return res.status(400).json({ error: 'Recording is too short' });
       }
 
-      const leadCountry = leadEffectiveCountry(lead);
+      const sendCountry = whatsAppSendCountry(lead);
       const mediaId = await uploadWhatsAppAudio({
         buffer,
         mimeType: file.mimeType,
         filename: file.filename,
-        country: leadCountry,
+        country: sendCountry,
       });
       const result = await sendAudioMessage({
         to: lead.phone,
         mediaId,
         voice: file.voice,
-        country: leadCountry,
+        country: sendCountry,
       });
 
       const now = new Date().toISOString();
@@ -1329,14 +1332,14 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const file = imageFileForWhatsApp(req.body?.mimeType);
       const buffer = decodeImageBase64(req.body?.imageBase64);
       const caption = String(req.body?.caption || '').trim().slice(0, 1024);
-      const leadCountry = leadEffectiveCountry(lead);
+      const sendCountry = whatsAppSendCountry(lead);
       const mediaId = await uploadWhatsAppAudio({
         buffer,
         mimeType: file.mimeType,
         filename: file.filename,
-        country: leadCountry,
+        country: sendCountry,
       });
-      const result = await sendImageMessage({ to: lead.phone, mediaId, caption, country: leadCountry });
+      const result = await sendImageMessage({ to: lead.phone, mediaId, caption, country: sendCountry });
 
       const now = new Date().toISOString();
       const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

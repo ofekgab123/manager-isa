@@ -108,6 +108,15 @@ export function whatsAppCountryFromMetadata(metadata, env = process.env) {
   return KNOWN_DISPLAY_NUMBERS[digits] || null;
 }
 
+/**
+ * Which country's number to send from. While the 24h window is open we answer from the number
+ * the customer wrote to (lead.waChannel); otherwise from the number of the lead's country.
+ */
+export function whatsAppSendCountry(lead, now = new Date()) {
+  const windowOpen = new Date(lead?.conversationWindowOpenUntil || 0) > now;
+  return normalizeWaCountry((windowOpen && lead?.waChannel) || lead?.country);
+}
+
 function wabaAuth(country) {
   const { wabaId, accessToken } = requireWhatsAppCredentials(country, ['wabaId', 'accessToken']);
   return { wabaId, accessToken };
