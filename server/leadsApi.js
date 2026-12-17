@@ -988,9 +988,6 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       if (!Array.isArray(leadIds) || leadIds.length === 0) {
         return res.status(400).json({ error: 'leadIds array is required' });
       }
-      if (leadIds.length > 1000) {
-        return res.status(400).json({ error: 'Maximum 1000 leads per delete' });
-      }
       const leads = await readLeads();
       const allowedIds = new Set(
         visibleLeadsForUser(leads, req.user).map((lead) => lead.id),
