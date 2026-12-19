@@ -10,7 +10,7 @@ import {
   fetchWabaMessageTemplates,
   whatsAppSendCountry,
 } from './whatsapp.js';
-import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead, templateBelongsToCountry } from './leadsApi.js';
+import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead, templateBelongsToCountry, leadPhoneTaken } from './leadsApi.js';
 
 const ENV = {
   WHATSAPP_PHONE_NUMBER_ID: 'IN_PHONE_ID',
@@ -149,5 +149,17 @@ describe('templates shown per country', () => {
   it('keeps templates that name neither country in both', () => {
     assert.equal(templateBelongsToCountry('new_customer_no_answer', 'india'), true);
     assert.equal(templateBelongsToCountry('new_customer_no_answer', 'thailand'), true);
+  });
+});
+
+describe('same phone in both countries', () => {
+  const leads = [{ phoneKey: '501234567', country: 'india' }, { phoneKey: '507777777' }];
+  it('blocks a duplicate only inside the same country', () => {
+    assert.equal(leadPhoneTaken(leads, '501234567', 'india'), true);
+    assert.equal(leadPhoneTaken(leads, '501234567', 'thailand'), false);
+  });
+  it('treats leads without a country as india', () => {
+    assert.equal(leadPhoneTaken(leads, '507777777', 'india'), true);
+    assert.equal(leadPhoneTaken(leads, '507777777', 'thailand'), false);
   });
 });

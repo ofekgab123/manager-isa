@@ -74,6 +74,12 @@ function normalizeLeadCountry(country) {
   return null;
 }
 
+/** The same phone may exist once per country, so it can be messaged from both numbers. */
+export function leadPhoneTaken(leads, phoneKey, country) {
+  const effective = normalizeLeadCountry(country) || 'india';
+  return (leads || []).some((l) => l.phoneKey === phoneKey && leadEffectiveCountry(l) === effective);
+}
+
 /** Leads created before country scoping belonged to the original India-only view. */
 export function leadEffectiveCountry(lead) {
   return normalizeLeadCountry(lead?.country) || 'india';
@@ -902,7 +908,7 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
     try {
       const leads = await readLeads();
       const lead = buildLeadRecord({ ...req.body, country: leadCountryForRequest(req) });
-      if (visibleLeadsForUser(leads, req.user).some((l) => l.phoneKey === lead.phoneKey)) {
+      if (leadPhoneTaken(visibleLeadsForUser(leads, req.user), lead.phoneKey, lead.country)) {
         return res.status(409).json({ error: 'Lead with this phone already exists' });
       }
       await insertLeadData(lead.id, lead);
@@ -921,7 +927,8 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
       const allLeads = await readLeads();
       const existing = visibleLeadsForUser(allLeads, req.user);
       const country = leadCountryForRequest(req);
-      const keys = new Set(existing.map((l) => l.phoneKey));
+      const keyOf = (phoneKey, c) => `${phoneKey}:${normalizeLeadCountry(c) || 'india'}`;
+      const keys = new Set(existing.map((l) => keyOf(l.phoneKey, leadEffectiveCountry(l))));
       const leadsToInsert = [];
       let skipped = 0;
       for (const row of rows) {
@@ -938,11 +945,12 @@ export function registerLeadsRoutes(app, { requireAdmin }) {
             source: 'import',
             country,
           });
-          if (keys.has(lead.phoneKey)) {
+          const dedupeKey = keyOf(lead.phoneKey, lead.country);
+          if (keys.has(dedupeKey)) {
             skipped++;
             continue;
           }
-          keys.add(lead.phoneKey);
+          keys.add(dedupeKey);
           leadsToInsert.push(lead);
         } catch {
           skipped++;
