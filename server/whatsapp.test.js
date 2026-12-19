@@ -10,7 +10,7 @@ import {
   fetchWabaMessageTemplates,
   whatsAppSendCountry,
 } from './whatsapp.js';
-import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead, templateBelongsToCountry, leadPhoneTaken } from './leadsApi.js';
+import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead, templateBelongsToCountry, leadPhoneTaken, locationMapsUrl } from './leadsApi.js';
 
 const ENV = {
   WHATSAPP_PHONE_NUMBER_ID: 'IN_PHONE_ID',
@@ -161,5 +161,12 @@ describe('same phone in both countries', () => {
   it('treats leads without a country as india', () => {
     assert.equal(leadPhoneTaken(leads, '507777777', 'india'), true);
     assert.equal(leadPhoneTaken(leads, '507777777', 'thailand'), false);
+  });
+});
+
+describe('inbound location', () => {
+  it('builds a maps link from coordinates', () => {
+    assert.equal(locationMapsUrl({ latitude: 32.0853, longitude: 34.7818 }), 'https://www.google.com/maps?q=32.0853,34.7818');
+    assert.equal(locationMapsUrl({}), '');
   });
 });

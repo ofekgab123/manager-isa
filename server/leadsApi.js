@@ -574,6 +574,13 @@ async function captureInboundImage(messageId, image, country = 'india') {
   };
 }
 
+export function locationMapsUrl(loc) {
+  const lat = Number(loc?.latitude);
+  const lng = Number(loc?.longitude);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return '';
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
+
 function inboundMessageText(msg) {
   const audio = inboundAudioPayload(msg);
   if (audio) return inboundAudioLabel(audio, msg);
@@ -604,7 +611,10 @@ function inboundMessageText(msg) {
   if (caption) return String(caption).trim();
   if (type === 'location') {
     const loc = msg.location || {};
-    return [loc.name, loc.address].filter(Boolean).join(', ') || '[location]';
+    const label = [loc.name, loc.address].filter(Boolean).join(', ');
+    const url = locationMapsUrl(loc);
+    if (url) return [`📍 ${label || 'Location'}`, url].join('\n');
+    return label || '[location]';
   }
   if (type === 'reaction' && msg.reaction?.emoji) return String(msg.reaction.emoji).trim();
   return String(msg?.text?.body || '').trim() || `[${type || 'message'}]`;

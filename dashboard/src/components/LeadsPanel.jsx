@@ -280,7 +280,7 @@ function BulkSendWhatsAppModal({ leads, templates, messagingProvider = 'whatsapp
               {preview && (
                 <div>
                   <label className="label">Preview (first lead)</label>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap">{preview}</div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap max-h-[30vh] overflow-y-auto overscroll-contain">{preview}</div>
                 </div>
               )}
             </>
@@ -396,7 +396,7 @@ function SendWhatsAppModal({ lead, templates, messagingProvider = 'whatsapp', on
               {preview && (
                 <div>
                   <label className="label">Preview</label>
-                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap">{preview}</div>
+                  <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-sm text-slate-700 whitespace-pre-wrap max-h-[30vh] overflow-y-auto overscroll-contain">{preview}</div>
                 </div>
               )}
             </>
@@ -422,6 +422,24 @@ function SendWhatsAppModal({ lead, templates, messagingProvider = 'whatsapp', on
         </div>
       </div>
     </div>
+  );
+}
+
+function renderWithLinks(text, isInbound) {
+  return String(text).split(/(https?:\/\/\S+)/g).map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={i}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`underline break-all ${isInbound ? 'text-indigo-600' : 'text-white'}`}
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
   );
 }
 
@@ -679,7 +697,9 @@ function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onCl
                             )}
                           </div>
                         ) : (
-                          <p className="whitespace-pre-wrap break-words">{m.body || m.inboundBody || '—'}</p>
+                          <p className="whitespace-pre-wrap break-words">
+                            {renderWithLinks(m.body || m.inboundBody || '—', isInbound)}
+                          </p>
                         )}
                         <div className={`flex flex-wrap gap-2 mt-1.5 text-[10px] ${isInbound ? 'text-slate-400' : 'text-indigo-200'}`}>
                           <span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ''}</span>
