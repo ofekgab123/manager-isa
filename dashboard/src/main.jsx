@@ -13,6 +13,19 @@ function apiUrlString(input) {
   return '';
 }
 
+// Expired/invalid login token: drop it and reload so the login screen shows.
+function handleExpiredSession(res, href, token) {
+  if (res.status === 401 && token && !href.includes('/auth/login') && localStorage.getItem('isa_auth_token') === token) {
+    res.clone().json().then((b) => {
+      if (b && b.error === 'Invalid or expired token') {
+        localStorage.removeItem('isa_auth_token');
+        window.location.reload();
+      }
+    }).catch(() => {});
+  }
+  return res;
+}
+
 window.fetch = function (input, init = {}) {
   const token = localStorage.getItem('isa_auth_token');
   const href = apiUrlString(input);
@@ -25,14 +38,14 @@ window.fetch = function (input, init = {}) {
     if (!headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
-    return _originalFetch(new Request(input, { headers }), init);
+    return _originalFetch(new Request(input, { headers }), init).then((r) => handleExpiredSession(r, href, token));
   }
 
   const headers = new Headers(init.headers || {});
   if (!headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  return _originalFetch(input, { ...init, headers });
+  return _originalFetch(input, { ...init, headers }).then((r) => handleExpiredSession(r, href, token));
 };
 
 createRoot(document.getElementById('root')).render(
