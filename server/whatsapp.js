@@ -144,7 +144,7 @@ export function toMetaBodyText(text) {
   return raw.replace(/\{\{([^}]+)\}\}/g, () => `{{${++i}}}`);
 }
 
-export function buildTemplateComponents({ headerText, bodyText, footerText, exampleValues = [] }) {
+export function buildTemplateComponents({ headerText, bodyText, footerText, exampleValues = [], quickReplies = [] }) {
   const components = [];
   const header = String(headerText || '').trim();
   if (header) {
@@ -166,6 +166,13 @@ export function buildTemplateComponents({ headerText, bodyText, footerText, exam
   const footer = String(footerText || '').trim();
   if (footer) {
     components.push({ type: 'FOOTER', text: footer });
+  }
+  const buttons = (quickReplies || [])
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+    .map((text) => ({ type: 'QUICK_REPLY', text }));
+  if (buttons.length > 0) {
+    components.push({ type: 'BUTTONS', buttons });
   }
   return components;
 }
@@ -212,6 +219,7 @@ export async function submitWabaMessageTemplate({
   bodyText,
   footerText,
   exampleValues = [],
+  quickReplies = [],
   country = 'india',
 }) {
   const { wabaId, accessToken } = wabaAuth(country);
@@ -224,7 +232,7 @@ export async function submitWabaMessageTemplate({
     name: waName,
     language,
     category,
-    components: buildTemplateComponents({ headerText, bodyText: body, footerText, exampleValues }),
+    components: buildTemplateComponents({ headerText, bodyText: body, footerText, exampleValues, quickReplies }),
     allow_category_change: true,
   };
 
@@ -258,6 +266,7 @@ export async function updateWabaMessageTemplate(metaId, {
   bodyText,
   footerText,
   exampleValues = [],
+  quickReplies = [],
   country = 'india',
 }) {
   const { accessToken } = wabaAuth(country);
@@ -266,7 +275,7 @@ export async function updateWabaMessageTemplate(metaId, {
   if (!body.trim()) throw new Error('Template body is required');
 
   const payload = {
-    components: buildTemplateComponents({ headerText, bodyText: body, footerText, exampleValues }),
+    components: buildTemplateComponents({ headerText, bodyText: body, footerText, exampleValues, quickReplies }),
   };
   if (category) payload.category = category;
 

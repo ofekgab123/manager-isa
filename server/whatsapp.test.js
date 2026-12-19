@@ -10,7 +10,7 @@ import {
   fetchWabaMessageTemplates,
   whatsAppSendCountry,
 } from './whatsapp.js';
-import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead } from './leadsApi.js';
+import { leadEffectiveCountry, messagingProviderForCountry, messagingProviderForLead, templateBelongsToCountry } from './leadsApi.js';
 
 const ENV = {
   WHATSAPP_PHONE_NUMBER_ID: 'IN_PHONE_ID',
@@ -134,5 +134,20 @@ describe('whatsAppSendCountry', () => {
     assert.equal(whatsAppSendCountry({ country: 'india', waChannel: 'thailand', conversationWindowOpenUntil: closed }, now), 'india');
     assert.equal(whatsAppSendCountry({ country: 'thailand', conversationWindowOpenUntil: open }, now), 'thailand');
     assert.equal(whatsAppSendCountry({}, now), 'india');
+  });
+});
+
+describe('templates shown per country', () => {
+  it('splits shared-WABA templates by the country in the name', () => {
+    assert.equal(templateBelongsToCountry('thailand_first_contact', 'thailand'), true);
+    assert.equal(templateBelongsToCountry('thailand_first_contact', 'india'), false);
+    assert.equal(templateBelongsToCountry('india_reopen_chat_hi', 'india'), true);
+    assert.equal(templateBelongsToCountry('india_reopen_chat_hi', 'thailand'), false);
+    assert.equal(templateBelongsToCountry('isa_first_contact_india_ml', 'india'), true);
+    assert.equal(templateBelongsToCountry('isa_first_contact_india_ml', 'thailand'), false);
+  });
+  it('keeps templates that name neither country in both', () => {
+    assert.equal(templateBelongsToCountry('new_customer_no_answer', 'india'), true);
+    assert.equal(templateBelongsToCountry('new_customer_no_answer', 'thailand'), true);
   });
 });

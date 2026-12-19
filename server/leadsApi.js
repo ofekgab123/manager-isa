@@ -387,6 +387,19 @@ function attachMetaStatus(record, anyMeta, fallback = {}) {
   };
 }
 
+/**
+ * India and Thailand share one WABA, so Meta returns every template for both. A template belongs
+ * to a country when its name has that country as a word (thailand_*, india_*, isa_first_contact_india_ml);
+ * names that mention neither stay visible in both countries.
+ */
+export function templateBelongsToCountry(name, country) {
+  const words = String(name || '').toLowerCase().split(/[^a-z0-9]+/);
+  const hasIndia = words.includes('india');
+  const hasThailand = words.includes('thailand');
+  if (!hasIndia && !hasThailand) return true;
+  return country === 'thailand' ? hasThailand : hasIndia;
+}
+
 /** Meta templates (all statuses) merged with local DB overrides (same name + language). */
 async function getMergedTemplates({ activeOnly = false, country = 'india' } = {}) {
   const local = await readMessageTemplates();
@@ -438,6 +451,7 @@ async function getMergedTemplates({ activeOnly = false, country = 'india' } = {}
 
   let merged = [...byKey.values()];
   if (activeOnly) merged = merged.filter((t) => t.isActive !== false);
+  merged = merged.filter((t) => templateBelongsToCountry(t.waTemplateName || t.name, country));
   merged.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   return merged;
 }
