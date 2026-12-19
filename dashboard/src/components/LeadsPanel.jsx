@@ -443,6 +443,26 @@ function renderWithLinks(text, isInbound) {
   );
 }
 
+/** Alert preview: turn a map link into a short tappable label instead of a cut-off URL. */
+function renderAlertText(text) {
+  return String(text).split(/(https?:\/\/\S+)/g).map((part, i) =>
+    /^https?:\/\//.test(part) ? (
+      <a
+        key={i}
+        href={part}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className="font-semibold underline whitespace-nowrap"
+      >
+        Open map
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onClose, onUpdated }) {
   const [form, setForm] = useState({
     fullName: lead.fullName || '',
@@ -702,7 +722,7 @@ function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onCl
                           </p>
                         )}
                         <div className={`flex flex-wrap gap-2 mt-1.5 text-[10px] ${isInbound ? 'text-slate-400' : 'text-indigo-200'}`}>
-                          <span>{m.sentAt ? new Date(m.sentAt).toLocaleString() : ''}</span>
+                          <span>{m.sentAt ? new Date(m.sentAt).toLocaleString('en-GB') : ''}</span>
                           {!isInbound && m.messageType === 'template' && <span>· template</span>}
                           {!isInbound && m.status && <span>· {m.status}</span>}
                         </div>
@@ -814,7 +834,7 @@ function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onCl
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] text-slate-400">
                   {conversationWindowOpenUntil
-                    ? `Window until ${new Date(conversationWindowOpenUntil).toLocaleString()}`
+                    ? `Window until ${new Date(conversationWindowOpenUntil).toLocaleString('en-GB')}`
                     : '24h reply window active'}
                   {chatProvider === 'manychat' ? ' · voice and photos in ManyChat Live Chat' : ''}
                 </p>
@@ -1338,17 +1358,17 @@ export default function LeadsPanel({ authUser, openLeadId = null, onOpenLeadHand
                         {lead.alertText ? (
                           <span className="inline-flex items-start gap-1.5 text-amber-800 bg-amber-100 border border-amber-200 rounded-lg px-2 py-1 leading-snug">
                             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                            <span className="line-clamp-2">{lead.alertText}</span>
+                            <span className="line-clamp-2">{renderAlertText(lead.alertText)}</span>
                           </span>
                         ) : (
                           <span className="text-slate-300">—</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-slate-500 text-xs">
-                        {lead.lastContactedAt ? new Date(lead.lastContactedAt).toLocaleString() : '—'}
+                        {lead.lastContactedAt ? new Date(lead.lastContactedAt).toLocaleString('en-GB') : '—'}
                       </td>
                       <td className="px-4 py-3 text-slate-500 text-xs">
-                        {lead.createdAt ? new Date(lead.createdAt).toLocaleDateString() : '—'}
+                        {lead.createdAt ? new Date(lead.createdAt).toLocaleDateString('en-GB') : '—'}
                       </td>
                     </tr>
                   ))
