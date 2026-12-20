@@ -306,8 +306,16 @@ export function capiEventsUrl(datasetId = META_PIXEL_ID) {
   return `https://graph.facebook.com/${META_GRAPH_VERSION}/${datasetId}/events`;
 }
 
+/** The WhatsApp dataset belongs to the WhatsApp Business account, so its token is the WhatsApp one. */
+export function capiTokenForDataset(datasetId, env = process.env) {
+  const capi = String(env.META_CAPI_TOKEN || '').trim();
+  if (datasetId === META_PIXEL_ID) return capi;
+  return String(env.WHATSAPP_ACCESS_TOKEN || '').trim() || capi;
+}
+
 export async function postPurchaseToMeta(body) {
-  const token = (process.env.META_CAPI_TOKEN || '').trim();
+  const datasetId = capiDatasetForBody(body);
+  const token = capiTokenForDataset(datasetId);
   if (!token) {
     return { ok: false, error: MISSING_CAPI_TOKEN_ERROR, fbtrace_id: null, events_received: null };
   }
@@ -317,7 +325,7 @@ export async function postPurchaseToMeta(body) {
 
   let response;
   try {
-    response = await fetch(capiEventsUrl(capiDatasetForBody(body)), {
+    response = await fetch(capiEventsUrl(datasetId), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,

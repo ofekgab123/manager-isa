@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildLeadEventBody,
   capiDatasetForBody,
+  capiTokenForDataset,
   META_PIXEL_ID,
   META_WHATSAPP_DATASET_ID,
   buildPurchaseBody,
@@ -358,5 +359,19 @@ describe('capiDatasetForBody', () => {
     assert.equal(capiDatasetForBody({ data: [{ action_source: 'system_generated' }] }, {}), META_PIXEL_ID);
     assert.equal(capiDatasetForBody({ data: [{ action_source: 'website' }] }, {}), META_PIXEL_ID);
     assert.equal(capiDatasetForBody(undefined, {}), META_PIXEL_ID);
+  });
+});
+
+describe('capiTokenForDataset', () => {
+  const env = { META_CAPI_TOKEN: 'capi', WHATSAPP_ACCESS_TOKEN: 'wa' };
+
+  it('uses the CAPI token for the pixel and the WhatsApp token for the WhatsApp dataset', () => {
+    assert.equal(capiTokenForDataset(META_PIXEL_ID, env), 'capi');
+    assert.equal(capiTokenForDataset(META_WHATSAPP_DATASET_ID, env), 'wa');
+  });
+
+  it('falls back to the CAPI token when there is no WhatsApp token', () => {
+    assert.equal(capiTokenForDataset(META_WHATSAPP_DATASET_ID, { META_CAPI_TOKEN: 'capi' }), 'capi');
+    assert.equal(capiTokenForDataset(META_WHATSAPP_DATASET_ID, {}), '');
   });
 });
