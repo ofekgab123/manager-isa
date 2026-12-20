@@ -2,6 +2,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLeadEventBody,
+  capiDatasetForBody,
+  META_PIXEL_ID,
+  META_WHATSAPP_DATASET_ID,
   buildPurchaseBody,
   decideLeadEvent,
   clientIpFromRequest,
@@ -341,5 +344,19 @@ describe('WhatsApp lead events', () => {
     assert.equal(event.custom_data.order_id, 'MSN-5');
     assert.equal(event.custom_data.content_category, 'india');
     assert.equal(event.custom_data.lead_channel, 'whatsapp');
+  });
+});
+
+describe('capiDatasetForBody', () => {
+  it('sends WhatsApp business_messaging events to the WhatsApp dataset', () => {
+    const body = { data: [{ action_source: 'business_messaging' }] };
+    assert.equal(capiDatasetForBody(body, {}), META_WHATSAPP_DATASET_ID);
+    assert.equal(capiDatasetForBody(body, { META_WHATSAPP_DATASET_ID: ' 999 ' }), '999');
+  });
+
+  it('keeps website and system events on the pixel', () => {
+    assert.equal(capiDatasetForBody({ data: [{ action_source: 'system_generated' }] }, {}), META_PIXEL_ID);
+    assert.equal(capiDatasetForBody({ data: [{ action_source: 'website' }] }, {}), META_PIXEL_ID);
+    assert.equal(capiDatasetForBody(undefined, {}), META_PIXEL_ID);
   });
 });

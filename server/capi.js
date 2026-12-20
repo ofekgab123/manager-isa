@@ -3,6 +3,11 @@ import crypto from 'crypto';
 /** Current stable Graph API version (v26.0, July 2026). */
 export const META_GRAPH_VERSION = 'v26.0';
 export const META_PIXEL_ID = '701369365757716';
+/**
+ * business_messaging events must go to the dataset that belongs to the WhatsApp Business account,
+ * not to the website pixel (Meta rejects them there). Created with POST /<WABA id>/dataset.
+ */
+export const META_WHATSAPP_DATASET_ID = '2466752544131725';
 export const MISSING_CAPI_TOKEN_ERROR = 'META_CAPI_TOKEN is not configured';
 export const CAPI_MAX_ATTEMPTS = 8;
 
@@ -290,8 +295,15 @@ export function clientIpFromRequest(req) {
   return candidate;
 }
 
-export function capiEventsUrl() {
-  return `https://graph.facebook.com/${META_GRAPH_VERSION}/${META_PIXEL_ID}/events`;
+/** Dataset an event body must be sent to: WhatsApp events to the WABA dataset, the rest to the pixel. */
+export function capiDatasetForBody(body, env = process.env) {
+  const messaging = body?.data?.some?.((event) => event?.action_source === 'business_messaging');
+  if (!messaging) return META_PIXEL_ID;
+  return String(env.META_WHATSAPP_DATASET_ID || '').trim() || META_WHATSAPP_DATASET_ID;
+}
+
+export function capiEventsUrl(datasetId = META_PIXEL_ID) {
+  return `https://graph.facebook.com/${META_GRAPH_VERSION}/${datasetId}/events`;
 }
 
 export async function postPurchaseToMeta(body) {
@@ -305,7 +317,7 @@ export async function postPurchaseToMeta(body) {
 
   let response;
   try {
-    response = await fetch(capiEventsUrl(), {
+    response = await fetch(capiEventsUrl(capiDatasetForBody(body)), {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
