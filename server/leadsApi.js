@@ -45,6 +45,7 @@ import {
   whatsAppCountryFromMetadata,
   whatsAppSendCountry,
 } from './whatsapp.js';
+import { queueLeadCapiEvent } from './capiOutbox.js';
 import {
   manyChatWebhookAuthorized,
   normalizeManyChatFlowNs,
@@ -701,6 +702,8 @@ export function registerWhatsAppWebhook(app) {
               } else {
                 lead = { ...lead, ...whatsAppFirstTouch(lead, msg, value.metadata) };
               }
+              // New ad lead (Click to WhatsApp) → LeadSubmitted to Meta, once per lead.
+              lead = await queueLeadCapiEvent(lead, 'LeadSubmitted');
 
               const now = new Date().toISOString();
               const msgId = `MSG-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;

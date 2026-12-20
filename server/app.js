@@ -5,7 +5,7 @@ import jwt from 'jsonwebtoken';
 import pool from './db.js';
 import { readOrders, writeOrders, readOrdersForPhoneKey, readOrderById, updateOrderData, findOrderByLionwheelTaskId, readAffiliates, writeAffiliates, readMissions, readMissionsList, writeMissions, insertMissionData, updateMissionsData, readMissionById, readMissionByIdCI, findMissionByDeliveryToken, findMissionByLionwheelTaskId, listCompletedPickupAffiliates, countPickupLinksForEmptyBox, deleteMissionsById, readUsers, writeUsers, findUserByPhoneKey, upsertCustomerProfileByPhone, readReceivers, writeReceivers, upsertReceiverByPhone, readContainers, readContainerById, writeContainers, readParcelContentTypes, writeParcelContentTypes, containerCountryKey, readMissionRevision, readMissionStats } from './storage.js';
 import { israeliMobileKey } from './phoneKey.js';
-import { listCapiOutboxByStatus, listMissionsByCapiStatus } from './storage.js';
+import { listCapiOutboxByStatus, listMissionsByCapiStatus, findLeadByPhoneKey, updateLeadData } from './storage.js';
 import {
   createLionWheelTaskForEmptyBoxMission,
   createLionWheelTaskForPickupMission,
@@ -23,6 +23,7 @@ import { registerWhatsAppWebhook, registerManyChatWebhook, registerLeadsRoutes }
 import { clientIpFromRequest, isCapiCronRequest, redactPurchaseBody, websiteAttributionFromBody } from './capi.js';
 import {
   insertCapiOutbox,
+  queueLeadCapiEvent,
   kickCapiRetries,
   preparePurchaseForMission,
   processDueCapiOutbox,
@@ -170,6 +171,53 @@ async function runSerializedAffiliateUpdate(updater) {
 /**
  * Increment affiliate `orderCount` once when a pickup mission first reaches LionWheel Completed (status 3).
  */
+/** A lead that places an order is a qualified lead: tell Meta once (needs the ad's ctwa_clid). */
+async function queueQualifiedLeadForOrder(mission) {
+  try {
+    const phoneKey = israeliMobileKey(mission?.customerPhone);
+    if (!phoneKey) return;
+    const country = String(mission?.country || '').trim().toLowerCase();
+    const lead = await findLeadByPhoneKey(phoneKey, country === 'thailand' ? 'thailand' : 'india');
+    if (!lead) return;
+    const updated = await queueLeadCapiEvent(lead, 'QualifiedLead', { mission });
+    if (updated !== lead) await updateLeadData(lead.id, updated);
+  } catch (err) {
+    console.error('[capi] qualified lead failed', mission?.id, err?.message || err);
+  }
+}
+
+/**
+ * Save a mission changed by LionWheel (webhook or status sync) and queue the Meta Purchase event
+ * when a pickup has just completed. Purchase problems never block the status update.
+ */
+async function saveMissionFromLionWheel(prevMission, nextMission) {
+  let purchase = null;
+  try {
+    purchase = await preparePurchaseForMission(prevMission, nextMission);
+    if (purchase.outbox) await insertCapiOutbox(purchase.outbox);
+  } catch (err) {
+    console.error('[capi] purchase prepare failed', nextMission?.id, err);
+    purchase = null;
+  }
+  const toSave = purchase?.mission || nextMission;
+  try {
+    await updateMissionsData(toSave.id, toSave);
+  } catch (err) {
+    if (purchase?.outbox) {
+      await pool.query('DELETE FROM capi_outbox WHERE id = $1', [purchase.outbox.id]);
+    }
+    throw err;
+  }
+  if (purchase?.outbox) {
+    try {
+      await scheduleCapiProcessing();
+    } catch (err) {
+      console.error('[capi] schedule failed', err);
+    }
+  }
+  return toSave;
+}
+
 async function creditAffiliateIfPickupJustCompletedLionWheel(prevMission, nextMission) {
   if (nextMission.type !== 'pickup' || !nextMission.affiliateName) return;
   const prevStatus = Number(prevMission?.lionwheel?.taskStatus);
@@ -770,6 +818,7 @@ app.post('/api/missions', async (req, res) => {
     }
 
     await insertMissionData(newMission.id, newMission);
+    await queueQualifiedLeadForOrder(newMission);
 
     // Respond immediately so customer forms are not blocked by LionWheel (~12s timeout).
     res.status(201).json(newMission);
@@ -914,7 +963,7 @@ app.post('/api/lionwheel/sync-status', requireAuth, async (req, res) => {
           continue;
         }
         await creditAffiliateIfPickupJustCompletedLionWheel(mission, outcome.mission);
-        await updateMissionsData(outcome.mission.id, outcome.mission);
+        await saveMissionFromLionWheel(mission, outcome.mission);
         updates.push({
           missionId: outcome.mission.id,
           taskId: outcome.mission.lionwheel?.taskId,
@@ -1161,7 +1210,7 @@ async function handleLionWheelTaskStatusWebhook(req, res, opts) {
       },
     };
     await creditAffiliateIfPickupJustCompletedLionWheel(prevMission, merged);
-    await updateMissionsData(merged.id, merged);
+    await saveMissionFromLionWheel(prevMission, merged);
     outcome = {
       httpStatus: 200,
       phase: 'ok',
@@ -1328,6 +1377,8 @@ function capiOutboxEvent(row) {
   return {
     id: row.id,
     missionId: row.missionId,
+    leadId: row.leadId || null,
+    eventName: row.eventName || 'Purchase',
     status: row.status,
     eventId: row.eventId,
     at: row.sentAt || row.createdAt || null,

@@ -66,9 +66,21 @@ export function sumDeliveriesContentsIls(deliveries) {
   return Math.round(sum * 100) / 100;
 }
 
+/** LionWheel tasks/show status 3 = Completed (same value as LIONWHEEL_TASK_STATUS_COMPLETED). */
+const LIONWHEEL_COMPLETED = 3;
+
+/**
+ * A pickup is a closed deal once it is completed in the app or by LionWheel. Missions rarely reach
+ * the internal `completed` status, so the LionWheel task status is the real signal.
+ */
+function pickupIsDone(mission) {
+  return mission?.status === 'completed'
+    || Number(mission?.lionwheel?.taskStatus) === LIONWHEEL_COMPLETED;
+}
+
 export function decidePurchase(prev, next, { hasPending = false, value = 0 } = {}) {
   if (next?.type !== 'pickup') return { action: 'ignore' };
-  if (prev?.status === 'completed' || next?.status !== 'completed') return { action: 'ignore' };
+  if (pickupIsDone(prev) || !pickupIsDone(next)) return { action: 'ignore' };
   const eventId = `deal_${next.id}_won`;
   if (next.capi_status === 'sent' && next.capi_event_id === eventId) return { action: 'ignore', eventId };
   if (hasPending) return { action: 'ignore', eventId };
@@ -195,6 +207,56 @@ export function buildPurchaseBody({
   }
 
   return { data: [event] };
+}
+
+export const LEAD_EVENT_NAMES = ['LeadSubmitted', 'QualifiedLead'];
+
+/**
+ * LeadSubmitted: a new WhatsApp lead from an ad. QualifiedLead: that lead placed an order.
+ * Only leads with a Click to WhatsApp id (ctwa_clid) can be attributed to a campaign, so others are skipped.
+ */
+export function decideLeadEvent(lead, eventName) {
+  if (!LEAD_EVENT_NAMES.includes(eventName) || !lead?.id) return { action: 'ignore' };
+  if (lead.capiEvents?.[eventName]) return { action: 'ignore' };
+  if (!lead.ctwaClid) return { action: 'skip', reason: 'no_ctwa_clid' };
+  const suffix = eventName === 'LeadSubmitted' ? 'submitted' : 'qualified';
+  return { action: 'enqueue', eventId: `lead_${lead.id}_${suffix}` };
+}
+
+/** Meta Conversions API body for a WhatsApp lead event (Business Messaging). */
+export function buildLeadEventBody({ eventName, eventId, lead, mission = null, eventTimeSec, wabaId = '' }) {
+  const userData = {};
+  const phoneHash = hashed(normalizePhoneForMeta(lead?.phone));
+  if (phoneHash) userData.ph = phoneHash;
+
+  const full = normalizeMatchText(lead?.fullName);
+  const fn = hashed(normalizeMatchText(lead?.firstName) || full);
+  const ln = hashed(normalizeMatchText(lead?.lastName));
+  if (fn) userData.fn = fn;
+  if (ln) userData.ln = ln;
+  userData.country = hashed('il');
+  const external = hashed(lead?.id ? String(lead.id) : '');
+  if (external) userData.external_id = external;
+  if (lead?.ctwaClid) userData.ctwa_clid = lead.ctwaClid;
+  if (wabaId) userData.whatsapp_business_account_id = wabaId;
+
+  const customData = { lead_channel: 'whatsapp' };
+  const category = contentCategory(lead?.country) || 'india';
+  customData.content_category = category;
+  if (lead?.waSourceId) customData.source_id = lead.waSourceId;
+  if (mission?.id) customData.order_id = String(mission.id);
+
+  return {
+    data: [{
+      event_name: eventName,
+      event_time: eventTimeSec,
+      event_id: eventId,
+      action_source: 'business_messaging',
+      messaging_channel: 'whatsapp',
+      user_data: userData,
+      custom_data: customData,
+    }],
+  };
 }
 
 /** Missing token stays pending so adding META_CAPI_TOKEN later still sends. */

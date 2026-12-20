@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildLeadEventBody,
   buildPurchaseBody,
+  decideLeadEvent,
   clientIpFromRequest,
   decidePurchase,
   isCapiCronRequest,
@@ -47,6 +49,27 @@ describe('decidePurchase', () => {
     const decision = decidePurchase(base, { ...base, status: 'completed' }, { value: 120 });
     assert.equal(decision.action, 'enqueue');
     assert.equal(decision.eventId, 'deal_MSN-1_won');
+  });
+
+  it('enqueues when LionWheel completes the pickup (status 3) while the app status is unchanged', () => {
+    const transferred = { ...base, status: 'linewhel_transferred', lionwheel: { taskStatus: 2 } };
+    const decision = decidePurchase(
+      transferred,
+      { ...transferred, lionwheel: { taskStatus: 3 } },
+      { value: 120 },
+    );
+    assert.equal(decision.action, 'enqueue');
+    assert.equal(decision.eventId, 'deal_MSN-1_won');
+  });
+
+  it('ignores a LionWheel completion that was already completed before', () => {
+    const done = { ...base, status: 'linewhel_transferred', lionwheel: { taskStatus: 3 } };
+    assert.equal(decidePurchase(done, { ...done }, { value: 120 }).action, 'ignore');
+  });
+
+  it('ignores a canceled LionWheel task (status 4)', () => {
+    const next = { ...base, status: 'linewhel_transferred', lionwheel: { taskStatus: 4 } };
+    assert.equal(decidePurchase(base, next, { value: 120 }).action, 'ignore');
   });
 
   it('ignores a save that is already completed', () => {
@@ -273,5 +296,50 @@ describe('redactPurchaseBody', () => {
     assert.equal(redacted.data[0].user_data.ctwa_clid, '<present>');
     assert.equal(redacted.data[0].user_data.fbp, '<present>');
     assert.equal(redacted.data[0].user_data.client_ip_address, '<present>');
+  });
+});
+
+describe('WhatsApp lead events', () => {
+  const lead = {
+    id: 'LED-1',
+    phone: '0501234567',
+    fullName: 'Dana Levi',
+    country: 'india',
+    ctwaClid: 'CLICK1',
+    waSourceId: '555',
+  };
+
+  it('queues LeadSubmitted and QualifiedLead once for an ad lead', () => {
+    assert.deepEqual(decideLeadEvent(lead, 'LeadSubmitted'), { action: 'enqueue', eventId: 'lead_LED-1_submitted' });
+    assert.deepEqual(decideLeadEvent(lead, 'QualifiedLead'), { action: 'enqueue', eventId: 'lead_LED-1_qualified' });
+    const done = { ...lead, capiEvents: { LeadSubmitted: { status: 'sent' } } };
+    assert.equal(decideLeadEvent(done, 'LeadSubmitted').action, 'ignore');
+    assert.equal(decideLeadEvent(done, 'QualifiedLead').action, 'enqueue');
+  });
+
+  it('skips leads without an ad click id and unknown events', () => {
+    assert.deepEqual(decideLeadEvent({ ...lead, ctwaClid: '' }, 'LeadSubmitted'), { action: 'skip', reason: 'no_ctwa_clid' });
+    assert.equal(decideLeadEvent(lead, 'Purchase').action, 'ignore');
+  });
+
+  it('builds a business messaging event with hashed phone and the click id', () => {
+    const body = buildLeadEventBody({
+      eventName: 'QualifiedLead',
+      eventId: 'lead_LED-1_qualified',
+      lead,
+      mission: { id: 'MSN-5' },
+      eventTimeSec: 1700000000,
+      wabaId: 'WABA1',
+    });
+    const event = body.data[0];
+    assert.equal(event.event_name, 'QualifiedLead');
+    assert.equal(event.action_source, 'business_messaging');
+    assert.equal(event.messaging_channel, 'whatsapp');
+    assert.equal(event.user_data.ph[0], sha256Hex('972501234567'));
+    assert.equal(event.user_data.ctwa_clid, 'CLICK1');
+    assert.equal(event.user_data.whatsapp_business_account_id, 'WABA1');
+    assert.equal(event.custom_data.order_id, 'MSN-5');
+    assert.equal(event.custom_data.content_category, 'india');
+    assert.equal(event.custom_data.lead_channel, 'whatsapp');
   });
 });

@@ -1,9 +1,18 @@
 import { waitUntil } from '@vercel/functions';
 import pool from './db.js';
-import { findLeadByPhoneKey, findUserIdByPhone, updateMissionCapiFields } from './storage.js';
+import {
+  findLeadByPhoneKey,
+  findUserIdByPhone,
+  readLeadById,
+  updateLeadData,
+  updateMissionCapiFields,
+} from './storage.js';
+import { whatsAppCredentials } from './whatsapp.js';
 import { israeliMobileKey } from './phoneKey.js';
 import {
+  buildLeadEventBody,
   buildPurchaseBody,
+  decideLeadEvent,
   decidePurchase,
   outboxAfterFailure,
   postPurchaseToMeta,
@@ -102,6 +111,72 @@ export async function preparePurchaseForMission(prev, next) {
   };
 }
 
+/**
+ * Queue a WhatsApp lead event (LeadSubmitted / QualifiedLead) for Meta.
+ * Returns the lead with `capiEvents` updated; the caller saves it. Never throws.
+ */
+export async function queueLeadCapiEvent(lead, eventName, { mission = null } = {}) {
+  try {
+    const decision = decideLeadEvent(lead, eventName);
+    if (decision.action === 'ignore') return lead;
+    const now = new Date().toISOString();
+    if (decision.action === 'skip') {
+      return {
+        ...lead,
+        capiEvents: { ...(lead.capiEvents || {}), [eventName]: { status: 'skipped', reason: decision.reason, at: now } },
+      };
+    }
+    const payload = buildLeadEventBody({
+      eventName,
+      eventId: decision.eventId,
+      lead,
+      mission,
+      eventTimeSec: Math.floor(Date.now() / 1000),
+      wabaId: whatsAppCredentials(lead.country).wabaId,
+    });
+    await insertCapiOutbox({
+      id: `CAPI-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'lead_event',
+      eventName,
+      leadId: lead.id,
+      missionId: mission?.id || null,
+      eventId: decision.eventId,
+      payload,
+      status: 'pending',
+      attempts: 0,
+      nextAttemptAt: now,
+      lastError: null,
+      createdAt: now,
+      claimedAt: null,
+      sentAt: null,
+      eventsReceived: null,
+      fbtraceId: null,
+      attribution: { channel: 'whatsapp', sourceId: lead.waSourceId || null, businessPhone: lead.businessPhone || null },
+    });
+    scheduleCapiProcessing();
+    return {
+      ...lead,
+      capiEvents: { ...(lead.capiEvents || {}), [eventName]: { status: 'pending', eventId: decision.eventId, at: now } },
+    };
+  } catch (err) {
+    console.error('[capi] lead event queue failed', eventName, lead?.id, err?.message || err);
+    return lead;
+  }
+}
+
+async function updateLeadCapiEvent(leadId, eventName, patch) {
+  try {
+    const lead = await readLeadById(leadId);
+    if (!lead) return;
+    await updateLeadData(leadId, {
+      ...lead,
+      capiEvents: { ...(lead.capiEvents || {}), [eventName]: { ...(lead.capiEvents?.[eventName] || {}), ...patch } },
+    });
+  } catch (err) {
+    console.error('[capi] lead event status update failed', leadId, err?.message || err);
+  }
+}
+
 async function releaseStaleSending() {
   const { rows } = await pool.query(
     `SELECT id, data FROM capi_outbox WHERE data->>'status' = 'sending'`,
@@ -139,6 +214,15 @@ async function applySendResult(row, result) {
       fbtraceId: result.fbtrace_id,
     };
     await writeOutbox(row.id, next);
+    if (row.kind === 'lead_event') {
+      await updateLeadCapiEvent(row.leadId, row.eventName, {
+        status: 'sent',
+        sentAt: now,
+        eventId: row.eventId,
+        fbtraceId: result.fbtrace_id || null,
+      });
+      return;
+    }
     await updateMissionCapiFields(row.missionId, {
       capi_status: 'sent',
       capi_sent_at: now,
@@ -161,6 +245,10 @@ async function applySendResult(row, result) {
     nextAttemptAt: new Date(Date.now() + delayMs(Math.max(1, failure.attempts))).toISOString(),
   };
   await writeOutbox(row.id, next);
+  if (failure.giveUp && row.kind === 'lead_event') {
+    await updateLeadCapiEvent(row.leadId, row.eventName, { status: 'failed', error: next.lastError });
+    return;
+  }
   if (failure.giveUp) {
     await updateMissionCapiFields(row.missionId, {
       capi_status: 'failed',
