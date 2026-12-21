@@ -38,6 +38,7 @@ import {
   getMakeWebhookDebugCaptures,
   clearMakeWebhookDebugCaptures,
 } from './makeWebhookInboundLog.js';
+import { invalidPickupSchedule } from './pickupSchedule.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'isa-manager-jwt-secret-key';
@@ -446,6 +447,9 @@ function sanitizeLwIntegrationRequestBody(body) {
     phone,
     boxes,
     emptyBoxes,
+    pickupDate,
+    timeFrom,
+    timeTo,
   } = body;
   return {
     orderId,
@@ -458,12 +462,16 @@ function sanitizeLwIntegrationRequestBody(body) {
     phone,
     boxes,
     emptyBoxes,
+    pickupDate,
+    timeFrom,
+    timeTo,
   };
 }
 
 function validateLionWheelIntegrationCreateBody(body) {
-  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination } = body || {};
+  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo } = body || {};
   const missing = [];
+  missing.push(...invalidPickupSchedule({ pickupDate, timeFrom, timeTo }));
   if (type != null && type !== '' && !['pickup', 'empty'].includes(type)) {
     missing.push('type (pickup|empty) if provided');
   }
@@ -488,6 +496,9 @@ function validateLionWheelIntegrationCreateBody(body) {
       name,
       phone,
       destination: String(destination || '').trim().toLowerCase(),
+      ...(pickupDate ? { pickupDate } : {}),
+      ...(timeFrom ? { timeFrom } : {}),
+      ...(timeTo ? { timeTo } : {}),
     },
   };
 }
@@ -1308,7 +1319,7 @@ app.post('/api/integrations/lionwheel/create', requireIntegrationApiKey, async (
   const { missing, normalized } = validateLionWheelIntegrationCreateBody(body);
 
   if (missing.length) {
-    const outcome = { success: false, error: `Missing required fields: ${missing.join(', ')}`, httpStatus: 400 };
+    const outcome = { success: false, error: `Missing or invalid fields: ${missing.join(', ')}`, httpStatus: 400 };
     await persistLwIntegrationLog(req, { ...sanitizeLwIntegrationRequestBody(body), destination: normalized.destination || null }, outcome);
     return res.status(400).json({ error: outcome.error });
   }

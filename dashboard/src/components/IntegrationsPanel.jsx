@@ -158,7 +158,7 @@ export default function IntegrationsPanel({ authUser }) {
             {' · Required: '}
             <code>destination</code>, <code>city</code>, <code>name</code>, <code>phone</code>, <code>number</code>
             {' · Optional: '}
-            <code>orderId</code>, <code>type</code>, <code>street</code>, <code>boxes</code>, <code>emptyBoxes</code>
+            <code>orderId</code>, <code>type</code>, <code>street</code>, <code>boxes</code>, <code>emptyBoxes</code>, <code>pickupDate</code>, <code>timeFrom</code>, <code>timeTo</code>
           </p>
         </div>
       )}

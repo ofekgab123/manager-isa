@@ -178,12 +178,16 @@ export function buildLionWheelPayloadFromRequest(body) {
     name,
     phone,
     destination,
+    pickupDate,
+    timeFrom,
+    timeTo,
   } = body;
 
   const creds = getLionWheelCredentials(destination);
 
   const payload = {
-    pickup_at: formatPickupAtDdMmYyyy(),
+    // pickupDate is YYYY-MM-DD; LionWheel takes dd/mm/yyyy and defaults to today
+    pickup_at: pickupDate ? String(pickupDate).split('-').reverse().join('/') : formatPickupAtDdMmYyyy(),
     original_order_id: String(orderId ?? '').trim() || `INT-${Date.now()}`,
     destination_city: String(city || '').trim(),
     destination_street: lwDestinationStreet(street),
@@ -195,6 +199,8 @@ export function buildLionWheelPayloadFromRequest(body) {
 
   if (creds?.companyId) payload.company_id = creds.companyId;
   if (boxes > 0) payload.packages_quantity = boxes;
+  if (timeFrom) payload.earliest = timeFrom;
+  if (timeTo) payload.latest = timeTo;
 
   return payload;
 }
