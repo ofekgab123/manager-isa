@@ -161,6 +161,13 @@ function buildNotesFromRequest({ type, boxes = 0, emptyBoxes = 0, notes = '' }) 
   return extra ? `${base} | ${extra}` : base;
 }
 
+function timeWindowNote(from, to) {
+  if (from && to) return `להגיע בין ${from} ל-${to}`;
+  if (from) return `להגיע החל מ-${from}`;
+  if (to) return `להגיע עד ${to}`;
+  return '';
+}
+
 /**
  * Build a LionWheel tasks/create payload from the POST /api/lionwheel/create request body.
  * @param {{ orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination }} body
@@ -194,7 +201,8 @@ export function buildLionWheelPayloadFromRequest(body) {
     destination_number: lwDestinationNumber(houseNumber),
     destination_recipient_name: String(name || '').trim(),
     destination_phone: String(phone || '').trim(),
-    notes: buildNotesFromRequest({ type, boxes, emptyBoxes }),
+    // LionWheel drops earliest/latest for our customer tokens, so the courier gets the window in the notes
+    notes: buildNotesFromRequest({ type, boxes, emptyBoxes, notes: timeWindowNote(timeFrom, timeTo) }),
   };
 
   if (creds?.companyId) payload.company_id = creds.companyId;

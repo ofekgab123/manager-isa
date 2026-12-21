@@ -12,6 +12,15 @@ test('date and time window are sent to LionWheel', () => {
   assert.equal(p.latest, '13:00');
 });
 
+test('the time window is written in the courier notes', () => {
+  const full = { ...base, type: 'pickup', boxes: 1, emptyBoxes: 1 };
+  const notes = (extra) => buildLionWheelPayloadFromRequest({ ...full, ...extra }).notes;
+  assert.equal(notes({ timeFrom: '09:00', timeTo: '12:00' }), 'איסוף 1 ארגזים + 1 ארגזים ריקים | להגיע בין 09:00 ל-12:00');
+  assert.equal(notes({ timeFrom: '09:00' }), 'איסוף 1 ארגזים + 1 ארגזים ריקים | להגיע החל מ-09:00');
+  assert.equal(notes({ timeTo: '12:00' }), 'איסוף 1 ארגזים + 1 ארגזים ריקים | להגיע עד 12:00');
+  assert.equal(notes({}), 'איסוף 1 ארגזים + 1 ארגזים ריקים');
+});
+
 test('without schedule fields the task is for today with no window', () => {
   const p = buildLionWheelPayloadFromRequest(base);
   assert.match(p.pickup_at, /^\d{2}\/\d{2}\/\d{4}$/);
