@@ -725,6 +725,11 @@ function LeadDetailModal({ lead, templates, messagingProvider = 'whatsapp', onCl
                           <span>{m.sentAt ? new Date(m.sentAt).toLocaleString('en-GB') : ''}</span>
                           {!isInbound && m.messageType === 'template' && <span>· template</span>}
                           {!isInbound && m.status && <span>· {m.status}</span>}
+                          {!isInbound && m.status === 'failed' && m.errorMessage && (
+                            <span className="basis-full text-red-200" dir="auto">
+                              {m.errorCode ? `${m.errorCode}: ` : ''}{m.errorMessage}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </li>

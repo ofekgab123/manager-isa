@@ -678,7 +678,14 @@ export function registerWhatsAppWebhook(app) {
               const patch = { status };
               if (status === 'delivered') patch.deliveredAt = ts;
               if (status === 'read') patch.readAt = ts;
-              if (status === 'failed') patch.failedAt = ts;
+              if (status === 'failed') {
+                patch.failedAt = ts;
+                const err = Array.isArray(st.errors) ? st.errors[0] : null;
+                if (err) {
+                  patch.errorCode = err.code ?? null;
+                  patch.errorMessage = String(err.error_data?.details || err.message || err.title || '').slice(0, 300) || null;
+                }
+              }
               await updateMessageByWaMessageId(waMessageId, patch);
             }
           }
