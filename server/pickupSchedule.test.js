@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { invalidPickupSchedule } from './pickupSchedule.js';
-import { buildLionWheelPayloadFromRequest } from './lionwheel.js';
+import { buildLionWheelPayloadFromRequest, lionWheelAccountForDestination } from './lionwheel.js';
 
 const base = { destination: 'india', city: 'Holon', name: 'A', phone: '050', number: '1' };
 
@@ -34,4 +34,21 @@ test('bad schedule values are rejected', () => {
   assert.equal(invalidPickupSchedule({ pickupDate: '2026-02-30' }).length, 1);
   assert.equal(invalidPickupSchedule({ timeFrom: '9:00', timeTo: '25:00' }).length, 2);
   assert.equal(invalidPickupSchedule({ timeFrom: '13:00', timeTo: '10:00' }).length, 1);
+});
+
+test('other destinations use the Thailand account and the note carries only the time window', () => {
+  process.env.LIONWHEEL_KEY_THAILAND = 'x';
+  process.env.LIONWHEEL_COMPANY_ID_THAILAND = '111';
+  process.env.LIONWHEEL_KEY_INDIA = 'y';
+  process.env.LIONWHEEL_COMPANY_ID_INDIA = '222';
+  assert.equal(lionWheelAccountForDestination('kazakhstan'), 'thailand');
+  assert.equal(lionWheelAccountForDestination('India'), 'india');
+  const p = buildLionWheelPayloadFromRequest({ ...base, destination: 'kazakhstan', type: 'pickup', boxes: 2, timeFrom: '09:00', timeTo: '12:00' });
+  assert.equal(String(p.company_id), '111');
+  assert.equal(p.notes, 'איסוף 2 ארגזים | להגיע בין 09:00 ל-12:00');
+});
+
+test('free-text notes from the API are appended to the courier notes', () => {
+  const p = buildLionWheelPayloadFromRequest({ ...base, type: 'pickup', boxes: 1, notes: 'קומה 3, להתקשר לפני' });
+  assert.equal(p.notes, 'איסוף 1 ארגזים | קומה 3, להתקשר לפני');
 });

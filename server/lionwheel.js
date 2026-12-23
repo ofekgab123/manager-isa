@@ -161,6 +161,14 @@ function buildNotesFromRequest({ type, boxes = 0, emptyBoxes = 0, notes = '' }) 
   return extra ? `${base} | ${extra}` : base;
 }
 
+/**
+ * LionWheel account for an integration destination. Only India has its own account;
+ * every other destination country is opened in the Thailand account.
+ */
+export function lionWheelAccountForDestination(destination) {
+  return String(destination || '').trim().toLowerCase() === 'india' ? 'india' : 'thailand';
+}
+
 function timeWindowNote(from, to) {
   if (from && to) return `להגיע בין ${from} ל-${to}`;
   if (from) return `להגיע החל מ-${from}`;
@@ -188,9 +196,10 @@ export function buildLionWheelPayloadFromRequest(body) {
     pickupDate,
     timeFrom,
     timeTo,
+    notes: customerNotes,
   } = body;
 
-  const creds = getLionWheelCredentials(destination);
+  const creds = getLionWheelCredentials(lionWheelAccountForDestination(destination));
 
   const payload = {
     // pickupDate is YYYY-MM-DD; LionWheel takes dd/mm/yyyy and defaults to today
@@ -202,7 +211,14 @@ export function buildLionWheelPayloadFromRequest(body) {
     destination_recipient_name: String(name || '').trim(),
     destination_phone: String(phone || '').trim(),
     // LionWheel drops earliest/latest for our customer tokens, so the courier gets the window in the notes
-    notes: buildNotesFromRequest({ type, boxes, emptyBoxes, notes: timeWindowNote(timeFrom, timeTo) }),
+    notes: buildNotesFromRequest({
+      type,
+      boxes,
+      emptyBoxes,
+      notes: [timeWindowNote(timeFrom, timeTo), String(customerNotes || '').trim()]
+        .filter(Boolean)
+        .join(' | '),
+    }),
   };
 
   if (creds?.companyId) payload.company_id = creds.companyId;

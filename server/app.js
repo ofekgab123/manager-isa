@@ -11,6 +11,7 @@ import {
   createLionWheelTaskForPickupMission,
   buildLionWheelPayloadFromRequest,
   sendLionWheelCreatePayload,
+  lionWheelAccountForDestination,
   lionWheelTaskStatusLabel,
   lionWheelDestinationFromMission,
   extractLionWheelWebhookFields,
@@ -450,6 +451,7 @@ function sanitizeLwIntegrationRequestBody(body) {
     pickupDate,
     timeFrom,
     timeTo,
+    notes,
   } = body;
   return {
     orderId,
@@ -465,18 +467,21 @@ function sanitizeLwIntegrationRequestBody(body) {
     pickupDate,
     timeFrom,
     timeTo,
+    notes,
   };
 }
 
 function validateLionWheelIntegrationCreateBody(body) {
-  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo } = body || {};
+  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes } = body || {};
   const missing = [];
+  if (notes != null && (typeof notes !== 'string' || notes.length > 500)) missing.push('notes (text, up to 500 characters) if provided');
   missing.push(...invalidPickupSchedule({ pickupDate, timeFrom, timeTo }));
   if (type != null && type !== '' && !['pickup', 'empty'].includes(type)) {
     missing.push('type (pickup|empty) if provided');
   }
-  if (!destination || !['thailand', 'india'].includes(String(destination).toLowerCase())) {
-    missing.push('destination (thailand|india)');
+  const destinationText = String(destination ?? '').replace(/\s+/g, ' ').trim();
+  if (!destinationText || destinationText.length > 60) {
+    missing.push('destination (destination country, e.g. kazakhstan)');
   }
   if (!city) missing.push('city');
   if (!name) missing.push('name');
@@ -495,10 +500,11 @@ function validateLionWheelIntegrationCreateBody(body) {
       number: String(number ?? '').trim(),
       name,
       phone,
-      destination: String(destination || '').trim().toLowerCase(),
+      destination: destinationText.toLowerCase(),
       ...(pickupDate ? { pickupDate } : {}),
       ...(timeFrom ? { timeFrom } : {}),
       ...(timeTo ? { timeTo } : {}),
+      ...(typeof notes === 'string' && notes.trim() ? { notes: notes.trim() } : {}),
     },
   };
 }
@@ -1325,8 +1331,10 @@ app.post('/api/integrations/lionwheel/create', requireIntegrationApiKey, async (
   }
 
   try {
+    // India has its own LionWheel account; every other destination opens in the Thailand account
+    const lwAccount = lionWheelAccountForDestination(normalized.destination);
     const payload = buildLionWheelPayloadFromRequest(normalized);
-    const lw = await sendLionWheelCreatePayload(payload, normalized.destination);
+    const lw = await sendLionWheelCreatePayload(payload, lwAccount);
 
     if (lw.skipped) {
       const outcome = {
