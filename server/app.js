@@ -40,6 +40,7 @@ import {
   clearMakeWebhookDebugCaptures,
 } from './makeWebhookInboundLog.js';
 import { invalidPickupSchedule } from './pickupSchedule.js';
+import { invalidPayment } from './payment.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'isa-manager-jwt-secret-key';
@@ -452,6 +453,8 @@ function sanitizeLwIntegrationRequestBody(body) {
     timeFrom,
     timeTo,
     notes,
+    paymentMethod,
+    amount,
   } = body;
   return {
     orderId,
@@ -468,14 +471,17 @@ function sanitizeLwIntegrationRequestBody(body) {
     timeFrom,
     timeTo,
     notes,
+    paymentMethod,
+    amount,
   };
 }
 
 function validateLionWheelIntegrationCreateBody(body) {
-  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes } = body || {};
+  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes, paymentMethod, amount } = body || {};
   const missing = [];
   if (notes != null && (typeof notes !== 'string' || notes.length > 500)) missing.push('notes (text, up to 500 characters) if provided');
   missing.push(...invalidPickupSchedule({ pickupDate, timeFrom, timeTo }));
+  missing.push(...invalidPayment({ paymentMethod, amount }));
   if (type != null && type !== '' && !['pickup', 'empty'].includes(type)) {
     missing.push('type (pickup|empty) if provided');
   }
@@ -504,6 +510,8 @@ function validateLionWheelIntegrationCreateBody(body) {
       ...(pickupDate ? { pickupDate } : {}),
       ...(timeFrom ? { timeFrom } : {}),
       ...(timeTo ? { timeTo } : {}),
+      ...(paymentMethod ? { paymentMethod } : {}),
+      ...(amount != null && amount !== '' ? { amount: Number(amount) } : {}),
       ...(typeof notes === 'string' && notes.trim() ? { notes: notes.trim() } : {}),
     },
   };

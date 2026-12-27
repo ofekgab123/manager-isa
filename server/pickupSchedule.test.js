@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { invalidPickupSchedule } from './pickupSchedule.js';
 import { buildLionWheelPayloadFromRequest, lionWheelAccountForDestination } from './lionwheel.js';
+import { invalidPayment } from './payment.js';
 
 const base = { destination: 'india', city: 'Holon', name: 'A', phone: '050', number: '1' };
 
@@ -51,4 +52,19 @@ test('other destinations use the Thailand account and the note carries only the 
 test('free-text notes from the API are appended to the courier notes', () => {
   const p = buildLionWheelPayloadFromRequest({ ...base, type: 'pickup', boxes: 1, notes: 'קומה 3, להתקשר לפני' });
   assert.equal(p.notes, 'איסוף 1 ארגזים | קומה 3, להתקשר לפני');
+});
+
+test('payment is written in the courier notes before the time window', () => {
+  const notes = (extra) => buildLionWheelPayloadFromRequest({ ...base, type: 'pickup', boxes: 1, ...extra }).notes;
+  assert.equal(notes({ paymentMethod: 'cash', amount: 800, timeFrom: '09:00' }), 'איסוף 1 ארגזים | לגבות ₪800 במזומן | להגיע החל מ-09:00');
+  assert.equal(notes({ paymentMethod: 'cash' }), 'איסוף 1 ארגזים | תשלום במזומן');
+  assert.equal(notes({ paymentMethod: 'credit', amount: 800 }), 'איסוף 1 ארגזים | תשלום באשראי');
+});
+
+test('payment fields are validated', () => {
+  assert.deepEqual(invalidPayment({}), []);
+  assert.deepEqual(invalidPayment({ paymentMethod: 'cash', amount: '800' }), []);
+  assert.equal(invalidPayment({ paymentMethod: 'bit' }).length, 1);
+  assert.equal(invalidPayment({ paymentMethod: 'cash', amount: -5 }).length, 1);
+  assert.equal(invalidPayment({ amount: 800 }).length, 1);
 });

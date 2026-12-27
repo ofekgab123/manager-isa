@@ -169,6 +169,13 @@ export function lionWheelAccountForDestination(destination) {
   return String(destination || '').trim().toLowerCase() === 'india' ? 'india' : 'thailand';
 }
 
+/** The courier collects money only for cash, so the amount is written only then. */
+function paymentNote(method, amount) {
+  if (method === 'credit') return 'תשלום באשראי';
+  if (method !== 'cash') return '';
+  return Number(amount) > 0 ? `לגבות ₪${Number(amount)} במזומן` : 'תשלום במזומן';
+}
+
 function timeWindowNote(from, to) {
   if (from && to) return `להגיע בין ${from} ל-${to}`;
   if (from) return `להגיע החל מ-${from}`;
@@ -197,6 +204,8 @@ export function buildLionWheelPayloadFromRequest(body) {
     timeFrom,
     timeTo,
     notes: customerNotes,
+    paymentMethod,
+    amount,
   } = body;
 
   const creds = getLionWheelCredentials(lionWheelAccountForDestination(destination));
@@ -215,7 +224,7 @@ export function buildLionWheelPayloadFromRequest(body) {
       type,
       boxes,
       emptyBoxes,
-      notes: [timeWindowNote(timeFrom, timeTo), String(customerNotes || '').trim()]
+      notes: [paymentNote(paymentMethod, amount), timeWindowNote(timeFrom, timeTo), String(customerNotes || '').trim()]
         .filter(Boolean)
         .join(' | '),
     }),
