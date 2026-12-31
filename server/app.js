@@ -44,6 +44,7 @@ import { invalidPickupSchedule } from './pickupSchedule.js';
 import { invalidPayment } from './payment.js';
 import { processLabelNotifications, saveApiOrderDriver } from './labelNotify.js';
 import { parseLabelPdf, readLabelPdf, saveLabelPdf } from './labelFile.js';
+import { LABEL_PAGE_HTML, wantsLabelPage } from './labelPage.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'isa-manager-jwt-secret-key';
@@ -1495,6 +1496,11 @@ app.get('/api/labels/:file', async (req, res) => {
   try {
     const label = await readLabelPdf(pool, req.params.file);
     if (!label) return res.status(404).json({ error: 'Not found' });
+    res.vary('Accept');
+    if (wantsLabelPage(req)) {
+      res.set({ 'Cache-Control': 'private, no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' });
+      return res.type('html').send(LABEL_PAGE_HTML);
+    }
     const name = (label.orderId || 'label').replace(/[^A-Za-z0-9_-]/g, '');
     res.set({
       'Content-Type': 'application/pdf',
