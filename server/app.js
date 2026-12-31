@@ -41,7 +41,8 @@ import {
 } from './makeWebhookInboundLog.js';
 import { invalidPickupSchedule } from './pickupSchedule.js';
 import { invalidPayment } from './payment.js';
-import { invalidPdfUrl, processLabelNotifications } from './labelNotify.js';
+import { processLabelNotifications } from './labelNotify.js';
+import { parseLabelPdf, readLabelPdf, saveLabelPdf } from './labelFile.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'isa-manager-jwt-secret-key';
@@ -480,12 +481,13 @@ function sanitizeLwIntegrationRequestBody(body) {
 }
 
 function validateLionWheelIntegrationCreateBody(body) {
-  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes, paymentMethod, amount, pdfUrl } = body || {};
+  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes, paymentMethod, amount, pdfFile } = body || {};
   const missing = [];
   if (notes != null && (typeof notes !== 'string' || notes.length > 500)) missing.push('notes (text, up to 500 characters) if provided');
   missing.push(...invalidPickupSchedule({ pickupDate, timeFrom, timeTo }));
   missing.push(...invalidPayment({ paymentMethod, amount }));
-  missing.push(...invalidPdfUrl({ pdfUrl, type }));
+  const label = parseLabelPdf({ pdfFile, type });
+  missing.push(...label.errors);
   if (type != null && type !== '' && !['pickup', 'empty'].includes(type)) {
     missing.push('type (pickup|empty) if provided');
   }
@@ -500,6 +502,7 @@ function validateLionWheelIntegrationCreateBody(body) {
   const trimmedOrderId = orderId != null ? String(orderId).trim() : '';
   return {
     missing,
+    labelPdf: label.buffer,
     normalized: {
       ...(trimmedOrderId ? { orderId: trimmedOrderId } : {}),
       type: type || undefined,
@@ -516,7 +519,6 @@ function validateLionWheelIntegrationCreateBody(body) {
       ...(timeTo ? { timeTo } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
       ...(amount != null && amount !== '' ? { amount: Number(amount) } : {}),
-      ...(pdfUrl ? { pdfUrl } : {}),
       ...(typeof notes === 'string' && notes.trim() ? { notes: notes.trim() } : {}),
     },
   };
@@ -1335,7 +1337,7 @@ registerManyChatWebhook(app);
 
 app.post('/api/integrations/lionwheel/create', requireIntegrationApiKey, async (req, res) => {
   const body = req.body || {};
-  const { missing, normalized } = validateLionWheelIntegrationCreateBody(body);
+  const { missing, normalized, labelPdf } = validateLionWheelIntegrationCreateBody(body);
 
   if (missing.length) {
     const outcome = { success: false, error: `Missing or invalid fields: ${missing.join(', ')}`, httpStatus: 400 };
@@ -1346,6 +1348,8 @@ app.post('/api/integrations/lionwheel/create', requireIntegrationApiKey, async (
   try {
     // India has its own LionWheel account; every other destination opens in the Thailand account
     const lwAccount = lionWheelAccountForDestination(normalized.destination);
+    // Stored before the task is opened, so a storage failure does not leave a task without its label
+    if (labelPdf) normalized.pdfUrl = await saveLabelPdf(pool, labelPdf, normalized.orderId);
     const payload = buildLionWheelPayloadFromRequest(normalized);
     const lw = await sendLionWheelCreatePayload(payload, lwAccount);
 
@@ -1398,6 +1402,26 @@ app.get('/api/capi/process', async (req, res) => {
   } catch (err) {
     console.error('[capi] cron', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Label PDF link sent to the driver — public, the token in the name is the secret ──
+
+app.get('/api/labels/:file', async (req, res) => {
+  try {
+    const label = await readLabelPdf(pool, req.params.file);
+    if (!label) return res.status(404).json({ error: 'Not found' });
+    const name = (label.orderId || 'label').replace(/[^A-Za-z0-9_-]/g, '');
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="label-${name}.pdf"`,
+      'Cache-Control': 'private, no-store',
+      'X-Robots-Tag': 'noindex',
+    });
+    res.send(label.pdf);
+  } catch (err) {
+    console.error('[label-file]', err);
+    res.status(500).json({ error: 'Server error' });
   }
 });
 

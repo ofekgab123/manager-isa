@@ -1,5 +1,5 @@
 /**
- * When a pickup opened through the integration API with a `pdfUrl` is completed in LionWheel,
+ * When a pickup opened through the integration API with a label PDF is completed in LionWheel,
  * send the driver one WhatsApp template message with the link to print the label.
  * State is kept on the integration log entry (`data.labelNotify`).
  */
@@ -12,14 +12,6 @@ import {
 import { sendTemplateMessage } from './whatsapp.js';
 
 export const LABEL_NOTIFY_MAX_ATTEMPTS = 5;
-
-export function invalidPdfUrl({ pdfUrl, type } = {}) {
-  if (pdfUrl == null || pdfUrl === '') return [];
-  const ok = typeof pdfUrl === 'string' && pdfUrl.length <= 1000 && /^https:\/\/[^\s]+$/.test(pdfUrl);
-  if (!ok) return ['pdfUrl (https link, up to 1000 characters) if provided'];
-  if (type === 'empty') return ['pdfUrl (only for a pickup, not for type empty)'];
-  return [];
-}
 
 export function labelNotifyConfig(env = process.env) {
   return {

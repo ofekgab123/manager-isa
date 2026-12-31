@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { invalidPdfUrl, processLabelNotifications } from './labelNotify.js';
+import { processLabelNotifications } from './labelNotify.js';
 
 const entry = (labelNotify) => ({
   id: 'L1',
@@ -65,12 +65,4 @@ test('a send failure is saved for another attempt', async () => {
   const { result, saved } = await run(3, { send: async () => { throw new Error('template not approved'); } });
   assert.equal(result.failed, 1);
   assert.deepEqual(saved, ['sending', 'failed']);
-});
-
-test('pdfUrl must be an https link on a pickup', () => {
-  assert.deepEqual(invalidPdfUrl({}), []);
-  assert.deepEqual(invalidPdfUrl({ pdfUrl: 'https://example.com/a.pdf', type: 'pickup' }), []);
-  assert.equal(invalidPdfUrl({ pdfUrl: 'http://example.com/a.pdf' }).length, 1);
-  assert.equal(invalidPdfUrl({ pdfUrl: 'https://example.com/a b.pdf' }).length, 1);
-  assert.equal(invalidPdfUrl({ pdfUrl: 'https://example.com/a.pdf', type: 'empty' }).length, 1);
 });
