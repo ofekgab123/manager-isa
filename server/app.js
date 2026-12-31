@@ -1295,8 +1295,8 @@ app.post('/api/webhooks/make-lionwheel-status', (req, res) =>
 );
 
 /**
- * Called by LionWheel itself. Saves the assigned driver and nothing else: statuses keep coming
- * through the Make routes, so a second delivery of the same event has no side effects.
+ * Called by LionWheel itself. Saves the assigned driver and sends a waiting label message; statuses
+ * keep coming through the Make routes. A second delivery of the same event sends nothing twice.
  * Auth: the LIONWHEEL-TOKEN header LionWheel sends must equal LIONWHEEL_WEBHOOK_TOKEN.
  */
 app.post('/api/webhooks/lionwheel-driver', async (req, res) => {
@@ -1316,12 +1316,22 @@ app.post('/api/webhooks/lionwheel-driver', async (req, res) => {
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const driver = extractLionWheelDriver(body);
+    const { taskId, missionIdHint, taskStatusNum } = extractLionWheelWebhookFields(body);
+    // The label message goes out as soon as LionWheel reports the pickup completed; the cron is the backup
+    const sendLabelIfCompleted = async () => {
+      if (taskId == null || taskStatusNum !== LIONWHEEL_TASK_STATUS_COMPLETED) return;
+      try {
+        await processLabelNotifications({ db: pool, onlyTaskId: taskId });
+      } catch (err) {
+        console.error('[label-notify] webhook', err);
+      }
+    };
     if (!driver) {
+      await sendLabelIfCompleted();
       // Field names only, to learn the payload shape without logging customer details.
       console.log('[lionwheel-driver] no driver fields', Object.keys(body), Object.keys(body.task || {}));
       return reply(200, 'no_driver_fields', { ok: true, skipped: 'no_driver_fields' });
     }
-    const { taskId, missionIdHint } = extractLionWheelWebhookFields(body);
     const mission =
       (taskId != null ? await findMissionByLionwheelTaskId(taskId) : null) ||
       (missionIdHint ? await readMissionById(missionIdHint) : null);
@@ -1333,6 +1343,7 @@ app.post('/api/webhooks/lionwheel-driver', async (req, res) => {
     if (!target) {
       // Deliveries opened through the integration API have no mission; the driver is kept on their log entry
       const saved = taskId != null && (await saveApiOrderDriver(pool, taskId, { ...driver, driverUpdatedAt: receivedAt }));
+      await sendLabelIfCompleted();
       return saved
         ? reply(200, 'ok_api_order', { ok: true, taskId })
         : reply(200, 'not_found', { ok: true, skipped: 'mission_not_found' });

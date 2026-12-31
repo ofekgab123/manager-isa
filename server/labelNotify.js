@@ -51,6 +51,7 @@ const PENDING_SQL = `
   WHERE COALESCE(data->'request'->>'pdfUrl', '') <> ''
     AND data->'outcome'->>'success' = 'true'
     AND data->>'receivedAt' > $1
+    AND ($3::text IS NULL OR data->'outcome'->>'taskId' = $3)
     AND (data->'labelNotify' IS NULL
       OR (data->'labelNotify'->>'state' = 'failed' AND (data->'labelNotify'->>'attempts')::int < $2))
   ORDER BY data->>'receivedAt'
@@ -74,10 +75,11 @@ export async function processLabelNotifications({
   send = sendTemplateMessage,
   env = process.env,
   now = new Date(),
+  onlyTaskId = null,
 }) {
   const config = labelNotifyConfig(env);
   const since = new Date(now.getTime() - 45 * 24 * 60 * 60 * 1000).toISOString();
-  const { rows } = await db.query(PENDING_SQL, [since, LABEL_NOTIFY_MAX_ATTEMPTS]);
+  const { rows } = await db.query(PENDING_SQL, [since, LABEL_NOTIFY_MAX_ATTEMPTS, onlyTaskId == null ? null : String(onlyTaskId)]);
   const result = { checked: 0, sent: 0, failed: 0, skipped: 0 };
 
   for (const { data } of rows) {
