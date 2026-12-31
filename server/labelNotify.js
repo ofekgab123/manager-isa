@@ -13,9 +13,33 @@ import { sendTemplateMessage } from './whatsapp.js';
 
 export const LABEL_NOTIFY_MAX_ATTEMPTS = 5;
 
+/** `LABEL_DRIVER_PHONES` is JSON of LionWheel driver number → WhatsApp number. */
+function parseDriverPhones(raw) {
+  if (!String(raw || '').trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    console.warn('[label-notify] LABEL_DRIVER_PHONES is not valid JSON');
+    return {};
+  }
+}
+
+/** Saved by the driver webhook on the API order's log entry, keyed by the LionWheel task. */
+export async function saveApiOrderDriver(db, taskId, driver) {
+  const { rowCount } = await db.query(
+    `UPDATE lw_integration_logs SET data = jsonb_set(data, '{driver}', $2::jsonb)
+     WHERE data->'outcome'->>'taskId' = $1`,
+    [String(taskId), JSON.stringify(driver)],
+  );
+  return rowCount > 0;
+}
+
 export function labelNotifyConfig(env = process.env) {
   return {
     // The driver that LionWheel assigns to API orders (Get Packing)
+    driverPhones: parseDriverPhones(env.LABEL_DRIVER_PHONES),
+    // Used when the assigned driver is unknown or has no number in LABEL_DRIVER_PHONES
     phone: (env.LABEL_DRIVER_PHONE || '').trim() || '0509849586',
     templateName: (env.LABEL_TEMPLATE_NAME || '').trim() || 'label_print_link',
     language: (env.LABEL_TEMPLATE_LANGUAGE || '').trim() || 'he',
@@ -80,7 +104,7 @@ export async function processLabelNotifications({
 
     try {
       const { waMessageId } = await send({
-        to: config.phone,
+        to: String(config.driverPhones[data.driver?.driverId] || config.phone),
         templateName: config.templateName,
         language: config.language,
         variables: [data.request.orderId || String(taskId), data.request.pdfUrl],

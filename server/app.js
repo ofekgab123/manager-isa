@@ -42,7 +42,7 @@ import {
 } from './makeWebhookInboundLog.js';
 import { invalidPickupSchedule } from './pickupSchedule.js';
 import { invalidPayment } from './payment.js';
-import { processLabelNotifications } from './labelNotify.js';
+import { processLabelNotifications, saveApiOrderDriver } from './labelNotify.js';
 import { parseLabelPdf, readLabelPdf, saveLabelPdf } from './labelFile.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
@@ -1330,7 +1330,13 @@ app.post('/api/webhooks/lionwheel-driver', async (req, res) => {
       : (taskId != null ? await findOrderByLionwheelTaskId(taskId) : null) ||
         (missionIdHint ? await readOrderById(missionIdHint) : null);
     const target = mission || order;
-    if (!target) return reply(200, 'not_found', { ok: true, skipped: 'mission_not_found' });
+    if (!target) {
+      // Deliveries opened through the integration API have no mission; the driver is kept on their log entry
+      const saved = taskId != null && (await saveApiOrderDriver(pool, taskId, { ...driver, driverUpdatedAt: receivedAt }));
+      return saved
+        ? reply(200, 'ok_api_order', { ok: true, taskId })
+        : reply(200, 'not_found', { ok: true, skipped: 'mission_not_found' });
+    }
     await setLionWheelDriver(mission ? 'missions' : 'orders', target.id, {
       ...driver,
       driverUpdatedAt: receivedAt,

@@ -66,3 +66,20 @@ test('a send failure is saved for another attempt', async () => {
   assert.equal(result.failed, 1);
   assert.deepEqual(saved, ['sending', 'failed']);
 });
+
+test('the label goes to the assigned driver, else to the default number', async () => {
+  const sendTo = async (driver, phones) => {
+    const messages = [];
+    await processLabelNotifications({
+      db: fakeDb([{ ...entry(), ...(driver ? { driver } : {}) }]),
+      env: { LABEL_DRIVER_PHONE: 'default', LABEL_DRIVER_PHONES: phones },
+      fetchTask: async () => ({ ok: true, taskStatus: 3 }),
+      send: async (m) => (messages.push(m), { waMessageId: 'wamid' }),
+    });
+    return messages[0].to;
+  };
+  assert.equal(await sendTo({ driverId: '7' }, '{"7":"driver-seven"}'), 'driver-seven');
+  assert.equal(await sendTo({ driverId: '8' }, '{"7":"driver-seven"}'), 'default');
+  assert.equal(await sendTo(null, '{"7":"driver-seven"}'), 'default');
+  assert.equal(await sendTo({ driverId: '7' }, 'not json'), 'default');
+});
