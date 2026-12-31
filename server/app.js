@@ -41,6 +41,7 @@ import {
 } from './makeWebhookInboundLog.js';
 import { invalidPickupSchedule } from './pickupSchedule.js';
 import { invalidPayment } from './payment.js';
+import { invalidPdfUrl, processLabelNotifications } from './labelNotify.js';
 import { insertLwIntegrationLog, readLwIntegrationLogs } from './lwIntegrationLog.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'isa-manager-jwt-secret-key';
@@ -455,6 +456,7 @@ function sanitizeLwIntegrationRequestBody(body) {
     notes,
     paymentMethod,
     amount,
+    pdfUrl,
   } = body;
   return {
     orderId,
@@ -473,15 +475,17 @@ function sanitizeLwIntegrationRequestBody(body) {
     notes,
     paymentMethod,
     amount,
+    pdfUrl,
   };
 }
 
 function validateLionWheelIntegrationCreateBody(body) {
-  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes, paymentMethod, amount } = body || {};
+  const { orderId, type, boxes, emptyBoxes, city, street, number, name, phone, destination, pickupDate, timeFrom, timeTo, notes, paymentMethod, amount, pdfUrl } = body || {};
   const missing = [];
   if (notes != null && (typeof notes !== 'string' || notes.length > 500)) missing.push('notes (text, up to 500 characters) if provided');
   missing.push(...invalidPickupSchedule({ pickupDate, timeFrom, timeTo }));
   missing.push(...invalidPayment({ paymentMethod, amount }));
+  missing.push(...invalidPdfUrl({ pdfUrl, type }));
   if (type != null && type !== '' && !['pickup', 'empty'].includes(type)) {
     missing.push('type (pickup|empty) if provided');
   }
@@ -512,6 +516,7 @@ function validateLionWheelIntegrationCreateBody(body) {
       ...(timeTo ? { timeTo } : {}),
       ...(paymentMethod ? { paymentMethod } : {}),
       ...(amount != null && amount !== '' ? { amount: Number(amount) } : {}),
+      ...(pdfUrl ? { pdfUrl } : {}),
       ...(typeof notes === 'string' && notes.trim() ? { notes: notes.trim() } : {}),
     },
   };
@@ -1392,6 +1397,18 @@ app.get('/api/capi/process', async (req, res) => {
     res.json({ ok: true, ...result });
   } catch (err) {
     console.error('[capi] cron', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Label link to the driver when an API pickup is completed — Vercel Cron ──
+
+app.get('/api/integrations/label-notify/process', async (req, res) => {
+  if (!isCapiCronRequest(req)) return res.status(401).json({ error: 'Unauthorized' });
+  try {
+    res.json({ ok: true, ...(await processLabelNotifications({ db: pool })) });
+  } catch (err) {
+    console.error('[label-notify] cron', err);
     res.status(500).json({ error: err.message });
   }
 });

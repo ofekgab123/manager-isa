@@ -158,7 +158,7 @@ export default function IntegrationsPanel({ authUser }) {
             {' · Required: '}
             <code>destination</code>, <code>city</code>, <code>name</code>, <code>phone</code>, <code>number</code>
             {' · Optional: '}
-            <code>orderId</code>, <code>type</code>, <code>street</code>, <code>boxes</code>, <code>emptyBoxes</code>, <code>pickupDate</code>, <code>timeFrom</code>, <code>timeTo</code>, <code>notes</code>, <code>paymentMethod</code> (cash / credit), <code>amount</code>
+            <code>orderId</code>, <code>type</code>, <code>street</code>, <code>boxes</code>, <code>emptyBoxes</code>, <code>pickupDate</code>, <code>timeFrom</code>, <code>timeTo</code>, <code>notes</code>, <code>paymentMethod</code> (cash / credit), <code>amount</code>, <code>pdfUrl</code> (https link to the label, sent to the driver when the pickup is completed)
           </p>
         </div>
       )}

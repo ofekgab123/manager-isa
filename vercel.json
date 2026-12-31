@@ -16,6 +16,10 @@
     {
       "path": "/api/capi/process",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/integrations/label-notify/process",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
