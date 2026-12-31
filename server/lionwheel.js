@@ -497,6 +497,26 @@ export function extractLionWheelWebhookFields(body) {
 }
 
 /**
+ * LionWheel sends only the driver number. Names copied from the Get Packing driver list on
+ * 2026-12-31; a driver added later shows as a number until added here.
+ */
+const LIONWHEEL_DRIVER_NAMES = {
+  7709: 'שמעון אפרת',
+  11887: 'שרון דוידיאן',
+  11888: 'לירן פלד',
+  12088: 'ואדים טין',
+  12834: 'א. יהונתן רייטן',
+  20395: 'איגור פורץ',
+  20479: 'שלומי סלמן',
+  22344: 'ISA-EXPRESS',
+  30194: 'אסף מייזיליק',
+  30399: 'נבו באקו',
+  31311: 'אמרי שחר',
+  33530: 'מישקה zaytzev',
+  40701: 'מרינה טימופיי',
+};
+
+/**
  * Assigned driver as sent by a LionWheel webhook. Returns null when the payload says nothing about
  * the driver, and `{ driverId: null, driverName: null }` when it says the delivery has none.
  */
@@ -512,7 +532,7 @@ export function extractLionWheelDriver(body) {
     const fullName = [d.first_name, d.last_name].filter(Boolean).join(' ');
     const driverId = text(o.driver_id ?? d.id);
     const driverName = text(o.driver_name ?? d.name ?? d.full_name ?? (fullName || null) ?? (typeof o.driver === 'string' ? o.driver : null));
-    if (driverId || driverName) return { driverId, driverName };
+    if (driverId || driverName) return { driverId, driverName: driverName || LIONWHEEL_DRIVER_NAMES[driverId] || null };
   }
   return mentioned ? { driverId: null, driverName: null } : null;
 }

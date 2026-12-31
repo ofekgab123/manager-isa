@@ -20,3 +20,8 @@ test('clears the driver only when the payload says there is none', () => {
   assert.deepEqual(extractLionWheelDriver({ task: { driver_id: null } }), { driverId: null, driverName: null });
   assert.equal(extractLionWheelDriver({ task: { id: 1, status: 'ASSIGNED' } }), null);
 });
+
+test('names a known driver when LionWheel sends only the number', () => {
+  assert.deepEqual(extractLionWheelDriver({ task: { driver_id: 12834 } }), { driverId: '12834', driverName: 'א. יהונתן רייטן' });
+  assert.deepEqual(extractLionWheelDriver({ task: { driver_id: 999999 } }), { driverId: '999999', driverName: null });
+});
