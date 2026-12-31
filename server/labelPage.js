@@ -1,6 +1,7 @@
 /**
  * What a browser gets on a label link: the pages of the PDF with a button that opens the phone's
  * print window. Phones cannot print an embedded PDF, so the pages are drawn as images first.
+ * On iPhone the button opens the share sheet with the PDF instead.
  */
 const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38';
 
@@ -46,7 +47,21 @@ export const LABEL_PAGE_HTML = `<!DOCTYPE html>
 <script type="module">
   const button = document.getElementById('print');
   const raw = location.pathname + '?raw=1';
-  button.addEventListener('click', () => window.print());
+  // iPhone in-app browsers ignore window.print(), so there the file goes to the share sheet, which has "Print"
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1);
+  let file;
+  button.addEventListener('click', async () => {
+    if (file) {
+      try {
+        await navigator.share({ files: [file] });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+        console.error(err);
+      }
+    }
+    window.print();
+  });
   try {
     const pdfjs = await import('${PDFJS}/legacy/build/pdf.min.mjs');
     pdfjs.GlobalWorkerOptions.workerSrc = '${PDFJS}/legacy/build/pdf.worker.min.mjs';
@@ -70,6 +85,10 @@ export const LABEL_PAGE_HTML = `<!DOCTYPE html>
       img.alt = 'עמוד ' + n;
       await img.decode();
       document.getElementById('pages').appendChild(img);
+    }
+    if (ios) {
+      const candidate = new File([await pdf.getData()], 'label.pdf', { type: 'application/pdf' });
+      if (navigator.canShare?.({ files: [candidate] })) file = candidate;
     }
     button.disabled = false;
   } catch (err) {
