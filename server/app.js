@@ -379,6 +379,19 @@ app.use(express.json({
 
 // ─── Auth middleware ───────────────────────────────────────────────────────────
 
+/** A staff JWT or the service key. Customer details are looked up by phone only for these. */
+function isSignedIn(req) {
+  const token = req.headers['authorization']?.match(/^Bearer (.+)$/)?.[1].trim();
+  if (!token) return false;
+  if (SERVICE_KEY && token === SERVICE_KEY) return true;
+  try {
+    jwt.verify(token, JWT_SECRET);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function requireAuth(req, res, next) {
   // Under app.use('/api', …) req.path is e.g. /missions, not /api/missions
   if (req.method === 'POST' && req.path === '/missions') {
@@ -388,10 +401,10 @@ function requireAuth(req, res, next) {
       return next();
     }
   }
-  // Public: orders filtered by customer phone (last 9 digits) — customer home / login checks (isa-express-web)
-  if (req.method === 'GET' && req.path === '/orders' && req.query.customerPhone) {
-    kickCapiRetries();
-    return next();
+  // The website asks for orders by phone without signing in. A phone number proves nothing, so it
+  // gets an empty list (not 401, which the site shows as a server error).
+  if (req.method === 'GET' && req.path === '/orders' && req.query.customerPhone && !isSignedIn(req)) {
+    return res.json([]);
   }
   const header = req.headers['authorization'];
   if (!header || !header.startsWith('Bearer ')) {
@@ -638,6 +651,8 @@ app.delete('/api/auth/users/:id', requireAuth, requireAdmin, async (req, res) =>
 // ─── Public: lookup customer by phone (for client-side auto-fill, no auth) ──────
 
 app.get('/api/customers/by-phone', async (req, res) => {
+  // Names and addresses only for signed-in staff; the website form just stays empty
+  if (!isSignedIn(req)) return res.json(null);
   try {
     const qDigits = (req.query.phone || '').replace(/\D/g, '');
     if (qDigits.length < 7) return res.json(null);
