@@ -147,6 +147,17 @@ export async function readOrderById(id) {
   return rows[0]?.data ?? null;
 }
 
+/** Writes only the driver fields, so a status update arriving at the same time is not overwritten. */
+export async function setLionWheelDriver(table, id, driver) {
+  if (table !== 'missions' && table !== 'orders') throw new Error('Invalid table');
+  await pool.query(
+    `UPDATE ${table}
+     SET data = jsonb_set(data, '{lionwheel}', COALESCE(data->'lionwheel', '{}'::jsonb) || $2::jsonb)
+     WHERE id = $1`,
+    [id, JSON.stringify(driver)],
+  );
+}
+
 export async function updateOrderData(id, data) {
   const { rowCount } = await pool.query(
     `UPDATE orders SET data = $2::jsonb WHERE id = $1`,

@@ -3,7 +3,7 @@ import cors from 'cors';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import pool from './db.js';
-import { readOrders, writeOrders, readOrdersForPhoneKey, readOrderById, updateOrderData, findOrderByLionwheelTaskId, readAffiliates, writeAffiliates, readMissions, readMissionsList, writeMissions, insertMissionData, updateMissionsData, readMissionById, readMissionByIdCI, findMissionByDeliveryToken, findMissionByLionwheelTaskId, listCompletedPickupAffiliates, countPickupLinksForEmptyBox, deleteMissionsById, readUsers, writeUsers, findUserByPhoneKey, upsertCustomerProfileByPhone, readReceivers, writeReceivers, upsertReceiverByPhone, readContainers, readContainerById, writeContainers, readParcelContentTypes, writeParcelContentTypes, containerCountryKey, readMissionRevision, readMissionStats } from './storage.js';
+import { readOrders, writeOrders, readOrdersForPhoneKey, readOrderById, updateOrderData, findOrderByLionwheelTaskId, readAffiliates, writeAffiliates, readMissions, readMissionsList, writeMissions, insertMissionData, updateMissionsData, readMissionById, readMissionByIdCI, findMissionByDeliveryToken, findMissionByLionwheelTaskId, setLionWheelDriver, listCompletedPickupAffiliates, countPickupLinksForEmptyBox, deleteMissionsById, readUsers, writeUsers, findUserByPhoneKey, upsertCustomerProfileByPhone, readReceivers, writeReceivers, upsertReceiverByPhone, readContainers, readContainerById, writeContainers, readParcelContentTypes, writeParcelContentTypes, containerCountryKey, readMissionRevision, readMissionStats } from './storage.js';
 import { israeliMobileKey } from './phoneKey.js';
 import { listCapiOutboxByStatus, listMissionsByCapiStatus, findLeadByPhoneKey, updateLeadData } from './storage.js';
 import {
@@ -15,6 +15,7 @@ import {
   lionWheelTaskStatusLabel,
   lionWheelDestinationFromMission,
   extractLionWheelWebhookFields,
+  extractLionWheelDriver,
   LIONWHEEL_TASK_STATUS_COMPLETED,
   LIONWHEEL_TERMINAL_TASK_STATUSES,
   refreshMissionLionWheelTaskStatus,
@@ -352,6 +353,7 @@ app.use(cors({
 const WEBHOOK_JSON_SNAPSHOT_PATHS = new Set([
   '/api/webhooks/lionwheel-task',
   '/api/webhooks/make-lionwheel-status',
+  '/api/webhooks/lionwheel-driver',
   '/api/webhooks/make-inspect',
   '/api/webhooks/whatsapp',
 ]);
@@ -1291,6 +1293,56 @@ app.get('/api/webhooks/ping', (req, res) => {
 app.post('/api/webhooks/make-lionwheel-status', (req, res) =>
   handleLionWheelTaskStatusWebhook(req, res, { lastWebhookSource: 'make-lionwheel-status' }),
 );
+
+/**
+ * Called by LionWheel itself. Saves the assigned driver and nothing else: statuses keep coming
+ * through the Make routes, so a second delivery of the same event has no side effects.
+ * Auth: the LIONWHEEL-TOKEN header LionWheel sends must equal LIONWHEEL_WEBHOOK_TOKEN.
+ */
+app.post('/api/webhooks/lionwheel-driver', async (req, res) => {
+  const receivedAt = new Date().toISOString();
+  const inbound = snapshotMakeWebhookRequest(req);
+  if (inbound.headers['lionwheel-token']) inbound.headers['lionwheel-token'] = '[redacted]';
+  let outcome = { httpStatus: 500, phase: 'unknown' };
+  const reply = (httpStatus, phase, json) => {
+    outcome = { httpStatus, phase };
+    return res.status(httpStatus).json(json);
+  };
+  try {
+    const expected = (process.env.LIONWHEEL_WEBHOOK_TOKEN || '').trim();
+    if (!expected) return reply(503, 'config', { error: 'LIONWHEEL_WEBHOOK_TOKEN is not configured on server' });
+    if (String(req.headers['lionwheel-token'] || '').trim() !== expected) {
+      return reply(401, 'auth', { error: 'Unauthorized' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const driver = extractLionWheelDriver(body);
+    if (!driver) {
+      // Field names only, to learn the payload shape without logging customer details.
+      console.log('[lionwheel-driver] no driver fields', Object.keys(body), Object.keys(body.task || {}));
+      return reply(200, 'no_driver_fields', { ok: true, skipped: 'no_driver_fields' });
+    }
+    const { taskId, missionIdHint } = extractLionWheelWebhookFields(body);
+    const mission =
+      (taskId != null ? await findMissionByLionwheelTaskId(taskId) : null) ||
+      (missionIdHint ? await readMissionById(missionIdHint) : null);
+    const order = mission
+      ? null
+      : (taskId != null ? await findOrderByLionwheelTaskId(taskId) : null) ||
+        (missionIdHint ? await readOrderById(missionIdHint) : null);
+    const target = mission || order;
+    if (!target) return reply(200, 'not_found', { ok: true, skipped: 'mission_not_found' });
+    await setLionWheelDriver(mission ? 'missions' : 'orders', target.id, {
+      ...driver,
+      driverUpdatedAt: receivedAt,
+    });
+    return reply(200, 'ok', { ok: true, id: target.id });
+  } catch (err) {
+    console.error('[lionwheel-driver]', err);
+    return reply(500, 'exception', { error: 'Failed to save driver' });
+  } finally {
+    pushMakeWebhookInbound({ receivedAt, ...inbound, outcome });
+  }
+});
 
 /**
  * Native LionWheel-style body: `{ task: { id, status, order_id, … }, trigger_field? }`.

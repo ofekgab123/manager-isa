@@ -496,6 +496,27 @@ export function extractLionWheelWebhookFields(body) {
   };
 }
 
+/**
+ * Assigned driver as sent by a LionWheel webhook. Returns null when the payload says nothing about
+ * the driver, and `{ driverId: null, driverName: null }` when it says the delivery has none.
+ */
+export function extractLionWheelDriver(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const sources = [b.task, b.data?.task, b.data, b.payload, b].filter((o) => o && typeof o === 'object');
+  const text = (v) => (v == null ? null : String(v).trim().slice(0, 120) || null);
+  let mentioned = false;
+  for (const o of sources) {
+    if (!['driver_id', 'driver_name', 'driver'].some((k) => k in o)) continue;
+    mentioned = true;
+    const d = o.driver && typeof o.driver === 'object' ? o.driver : {};
+    const fullName = [d.first_name, d.last_name].filter(Boolean).join(' ');
+    const driverId = text(o.driver_id ?? d.id);
+    const driverName = text(o.driver_name ?? d.name ?? d.full_name ?? (fullName || null) ?? (typeof o.driver === 'string' ? o.driver : null));
+    if (driverId || driverName) return { driverId, driverName };
+  }
+  return mentioned ? { driverId: null, driverName: null } : null;
+}
+
 function companyQuerySuffix(companyId) {
   return companyId != null && companyId !== '' ? `&company_id=${encodeURIComponent(String(companyId))}` : '';
 }

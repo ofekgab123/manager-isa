@@ -182,6 +182,9 @@ export default function MissionPreviewModal({
               {(mission.lionwheel.taskStatusLabel || typeof mission.lionwheel.taskStatus === 'number') && (
                 <PreviewRow label="Status (LionWheel)" value={mission.lionwheel.taskStatusLabel ?? String(mission.lionwheel.taskStatus)} />
               )}
+              {(mission.lionwheel.driverName || mission.lionwheel.driverId) && (
+                <PreviewRow label="Driver (LionWheel)" value={mission.lionwheel.driverName || `#${mission.lionwheel.driverId}`} />
+              )}
               {mission.lionwheel.taskStatusFetchError && (
                 <PreviewRow label="LW status fetch" value={mission.lionwheel.taskStatusFetchError} />
               )}
