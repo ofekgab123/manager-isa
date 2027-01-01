@@ -1,6 +1,7 @@
 /**
  * When a pickup opened through the integration API with a label PDF is completed in LionWheel,
- * send the driver one WhatsApp template message with the link to print the label.
+ * send the driver one WhatsApp template message with the label: the PDF itself when we host it and
+ * the file template is approved, else the link to print it.
  * State is kept on the integration log entry (`data.labelNotify`).
  */
 import {
@@ -42,8 +43,30 @@ export function labelNotifyConfig(env = process.env) {
     // Used when the assigned driver is unknown or has no number in LABEL_DRIVER_PHONES
     phone: (env.LABEL_DRIVER_PHONE || '').trim() || '0509849586',
     templateName: (env.LABEL_TEMPLATE_NAME || '').trim() || 'label_print_link',
+    fileTemplateName: (env.LABEL_FILE_TEMPLATE_NAME || '').trim() || 'label_print_file',
     language: (env.LABEL_TEMPLATE_LANGUAGE || '').trim() || 'he',
   };
+}
+
+// Meta's codes for a template that cannot be sent: not approved yet, paused, disabled
+const TEMPLATE_UNAVAILABLE = /\b(132001|132015|132016)\b/;
+
+async function sendLabel(send, config, { to, orderId, pdfUrl, country }) {
+  const base = { to, language: config.language, country };
+  // Only our own label files: Meta fetches the file later, so a bad link would fail after we report "sent"
+  if (/\/api\/labels\/[^/?]+\.pdf$/.test(pdfUrl)) {
+    try {
+      return await send({
+        ...base,
+        templateName: config.fileTemplateName,
+        variables: [orderId],
+        document: { link: `${pdfUrl}?raw=1`, filename: `label-${orderId}.pdf` },
+      });
+    } catch (e) {
+      if (!TEMPLATE_UNAVAILABLE.test(e.message || '')) throw e;
+    }
+  }
+  return send({ ...base, templateName: config.templateName, variables: [orderId, pdfUrl] });
 }
 
 const PENDING_SQL = `
@@ -105,11 +128,10 @@ export async function processLabelNotifications({
     if (!claim.rows.length) continue;
 
     try {
-      const { waMessageId } = await send({
+      const { waMessageId } = await sendLabel(send, config, {
         to: String(config.driverPhones[data.driver?.driverId] || config.phone),
-        templateName: config.templateName,
-        language: config.language,
-        variables: [data.request.orderId || String(taskId), data.request.pdfUrl],
+        orderId: data.request.orderId || String(taskId),
+        pdfUrl: data.request.pdfUrl,
         country: account,
       });
       await db.query(SAVE_SQL, [data.id, { state: 'sent', attempts, at, waMessageId }]);

@@ -83,3 +83,28 @@ test('the label goes to the assigned driver, else to the default number', async 
   assert.equal(await sendTo(null, '{"7":"driver-seven"}'), 'default');
   assert.equal(await sendTo({ driverId: '7' }, 'not json'), 'default');
 });
+
+test('our label file is attached, and the link is sent while the file template is not approved', async () => {
+  const pdfUrl = 'https://os.isa-express.com/api/labels/abc.pdf';
+  const ours = () => fakeDb([{ ...entry(), request: { orderId: '7', destination: 'india', pdfUrl } }]);
+
+  const attached = await run(3, { db: ours() });
+  assert.equal(attached.messages[0].templateName, 'label_print_file');
+  assert.deepEqual(attached.messages[0].variables, ['7']);
+  assert.deepEqual(attached.messages[0].document, { link: `${pdfUrl}?raw=1`, filename: 'label-7.pdf' });
+
+  const tried = [];
+  const pending = await run(3, {
+    db: ours(),
+    send: async (m) => {
+      tried.push(m.templateName);
+      if (m.document) throw new Error('WhatsApp API error: (#132001) Template name does not exist in the translation');
+      return { waMessageId: 'wamid' };
+    },
+  });
+  assert.deepEqual(tried, ['label_print_file', 'label_print_link']);
+  assert.equal(pending.result.sent, 1);
+
+  const broken = await run(3, { db: ours(), send: async () => { throw new Error('WhatsApp API error: (#131000) Something went wrong'); } });
+  assert.equal(broken.result.failed, 1);
+});

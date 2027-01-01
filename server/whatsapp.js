@@ -307,6 +307,7 @@ export async function sendTemplateMessage({
   templateName,
   language = 'en',
   variables = [],
+  document,
   country = 'india',
 }) {
   const { phoneNumberId, accessToken } = requireWhatsAppCredentials(country, ['phoneNumberId', 'accessToken']);
@@ -314,18 +315,19 @@ export async function sendTemplateMessage({
   const recipient = whatsAppRecipientDigits(to);
   if (!recipient) throw new Error('Invalid recipient phone');
 
-  const components =
-    variables.length > 0
-      ? [
-          {
-            type: 'body',
-            parameters: variables.map((text) => ({
-              type: 'text',
-              text: String(text ?? ''),
-            })),
-          },
-        ]
-      : undefined;
+  const parts = [];
+  // For a template with a document header: Meta downloads `link` and attaches it
+  if (document) parts.push({ type: 'header', parameters: [{ type: 'document', document }] });
+  if (variables.length > 0) {
+    parts.push({
+      type: 'body',
+      parameters: variables.map((text) => ({
+        type: 'text',
+        text: String(text ?? ''),
+      })),
+    });
+  }
+  const components = parts.length > 0 ? parts : undefined;
 
   const payload = {
     messaging_product: 'whatsapp',
