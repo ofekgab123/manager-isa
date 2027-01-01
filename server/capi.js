@@ -222,7 +222,9 @@ export const LEAD_EVENT_NAMES = ['LeadSubmitted', 'QualifiedLead'];
  */
 export function decideLeadEvent(lead, eventName) {
   if (!LEAD_EVENT_NAMES.includes(eventName) || !lead?.id) return { action: 'ignore' };
-  if (lead.capiEvents?.[eventName]) return { action: 'ignore' };
+  const previous = lead.capiEvents?.[eventName];
+  // The click id can arrive on a later message, so an event skipped for lacking it is still due.
+  if (previous && !(previous.status === 'skipped' && lead.ctwaClid)) return { action: 'ignore' };
   if (!lead.ctwaClid) return { action: 'skip', reason: 'no_ctwa_clid' };
   const suffix = eventName === 'LeadSubmitted' ? 'submitted' : 'qualified';
   return { action: 'enqueue', eventId: `lead_${lead.id}_${suffix}` };

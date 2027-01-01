@@ -326,6 +326,12 @@ describe('WhatsApp lead events', () => {
     assert.equal(decideLeadEvent(lead, 'Purchase').action, 'ignore');
   });
 
+  it('queues a skipped event once the click id arrives', () => {
+    const skipped = { ...lead, capiEvents: { LeadSubmitted: { status: 'skipped', reason: 'no_ctwa_clid' } } };
+    assert.equal(decideLeadEvent(skipped, 'LeadSubmitted').action, 'enqueue');
+    assert.equal(decideLeadEvent({ ...skipped, ctwaClid: '' }, 'LeadSubmitted').action, 'ignore');
+  });
+
   it('builds a business messaging event with hashed phone and the click id', () => {
     const body = buildLeadEventBody({
       eventName: 'QualifiedLead',

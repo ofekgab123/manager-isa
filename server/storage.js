@@ -702,8 +702,33 @@ export async function insertLeadsData(leads) {
 }
 
 export async function updateLeadData(id, data) {
-  const { rowCount } = await pool.query(`UPDATE leads SET data = $2::jsonb WHERE id = $1`, [id, data]);
+  // A Meta event can finish sending while the caller still holds the lead as "pending",
+  // so a stored sent/failed result always wins over the incoming copy.
+  const { rowCount } = await pool.query(
+    `UPDATE leads SET data = COALESCE(
+       jsonb_set($2::jsonb, '{capiEvents}', COALESCE($2::jsonb->'capiEvents', '{}'::jsonb) || (
+         SELECT jsonb_object_agg(key, value)
+         FROM jsonb_each(COALESCE(leads.data->'capiEvents', '{}'::jsonb))
+         WHERE value->>'status' IN ('sent', 'failed')
+       )),
+       $2::jsonb
+     )
+     WHERE id = $1`,
+    [id, data],
+  );
   if (rowCount === 0) throw new Error('Lead not found');
+}
+
+/** Update one event's send status without rewriting the rest of the lead. */
+export async function updateLeadCapiEventData(id, eventName, patch) {
+  await pool.query(
+    `UPDATE leads SET data = jsonb_set(data, '{capiEvents}',
+       COALESCE(data->'capiEvents', '{}'::jsonb) || jsonb_build_object(
+         $2::text, COALESCE(data->'capiEvents'->($2::text), '{}'::jsonb) || $3::jsonb
+       ))
+     WHERE id = $1`,
+    [id, eventName, patch],
+  );
 }
 
 async function deleteMessageAudioForLeadIds(leadIds) {

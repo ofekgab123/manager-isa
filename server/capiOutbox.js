@@ -3,8 +3,7 @@ import pool from './db.js';
 import {
   findLeadByPhoneKey,
   findUserIdByPhone,
-  readLeadById,
-  updateLeadData,
+  updateLeadCapiEventData,
   updateMissionCapiFields,
 } from './storage.js';
 import { whatsAppCredentials } from './whatsapp.js';
@@ -166,12 +165,7 @@ export async function queueLeadCapiEvent(lead, eventName, { mission = null } = {
 
 async function updateLeadCapiEvent(leadId, eventName, patch) {
   try {
-    const lead = await readLeadById(leadId);
-    if (!lead) return;
-    await updateLeadData(leadId, {
-      ...lead,
-      capiEvents: { ...(lead.capiEvents || {}), [eventName]: { ...(lead.capiEvents?.[eventName] || {}), ...patch } },
-    });
+    await updateLeadCapiEventData(leadId, eventName, patch);
   } catch (err) {
     console.error('[capi] lead event status update failed', leadId, err?.message || err);
   }
